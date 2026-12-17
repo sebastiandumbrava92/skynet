@@ -15,8 +15,6 @@ management, and a themeable PySide6 interface in a single application.
   metrics, queued prompts, and per-turn inspection.
 - **Project-aware agent tools:** File listing, reading, searching, writing,
   editing, and shell command execution with approval and edit-scope controls.
-- **Agent state files:** Per-project editable `SOUL.md`, `TOOLS.md`, `USER.md`,
-  `MEMORY.md`, `PLAN.md`, `HEARTBEAT.md`, `SCRATCHPAD.md`, and `AGENTS.md`.
 - **History and export:** Searchable local SQLite history, Markdown and JSON
   export, and automatic redaction of known credentials.
 - **Themes and motion:** Dark, light, and signature themes with configurable
