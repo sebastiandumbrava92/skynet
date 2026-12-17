@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-Skynet is currently in alpha. Security fixes are applied to the latest release
-only.
+Security fixes are applied to the latest release series.
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes |
+| 1.0.x | Yes |
+| 0.1.x | No |
 
 ## Reporting a vulnerability
 

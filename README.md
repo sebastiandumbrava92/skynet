@@ -4,8 +4,6 @@ Skynet is a desktop client for local and hosted AI model endpoints. It combines
 streaming chat, project-aware agent tools, local conversation history, provider
 management, and a themeable PySide6 interface in a single application.
 
-> **Status:** 0.1.0 alpha. Interfaces and on-disk formats may still change.
-
 ## Features
 
 - **Multiple providers:** Supports Ollama (local or cloud), OpenAI-compatible
