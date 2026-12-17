@@ -1,0 +1,13 @@
+include CHANGELOG.md
+include CONTRIBUTING.md
+include install.sh
+include LICENSE
+include README.md
+include SECURITY.md
+include run.sh
+recursive-include design *.md *.png *.py *.svg
+recursive-include docs *.md
+recursive-include graphcore *.py *.typed
+recursive-include packaging *.md *.py *.sh *.spec
+include skynet/ui/shared/theme/palettes.json
+global-exclude __pycache__ *.py[cod] *.pyo

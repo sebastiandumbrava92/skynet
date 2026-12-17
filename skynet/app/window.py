@@ -1,0 +1,548 @@
+"""Application window: explicit composition of feature objects."""
+
+import os
+import time
+from collections import deque
+from copy import deepcopy
+from typing import ClassVar
+
+from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QMenu,
+    QSystemTrayIcon,
+)
+
+from skynet.app.feature_factories import (
+    init_chat_features,
+    init_core_features,
+    init_product_feature,
+    init_shell_and_theme,
+)
+from skynet.app.task_runner import TaskRunner
+from skynet.chat.lifecycle import TurnRegistry, TurnStore
+from skynet.chat.queue import QueueController
+from skynet.chat.requests import GenerationController
+from skynet.chat.session import ChatSessionRegistry
+from skynet.domain.chat_data import chat_message_count
+from skynet.platform.brand import DEFAULT_BRAND_ICON
+from skynet.platform.logging import set_secret_provider
+from skynet.platform.tasks import shutdown as shutdown_threads
+from skynet.settings.service import SettingsMapping, SettingsService
+from skynet.storage.conversations import ConversationRepository
+from skynet.storage.recents import RECENT_SEED_LIMIT, RecentChats
+from skynet.storage.store import SkynetStore
+from skynet.ui.notifications import NotificationService
+from skynet.ui.ports.host_adapters import (
+    HostGenerationSurface,
+)
+from skynet.ui.shared.live_views import LiveViewRegistry
+from skynet.ui.shared.motion import MotionDirector, NullMotionDirector
+from skynet.ui.shared.state_view import WindowStateAliases
+from skynet.ui.shared.theme import color as theme_color
+from skynet.ui.shared.theme import (
+    icon,
+)
+from skynet.ui.shared.widgets.components import Toast
+from skynet.ui.shared.widgets.dialogs import confirm_action
+from skynet.ui.shared.window_chrome import install_window_chrome
+
+# Feature methods are called through their owning feature object. The window
+# keeps only explicit delegating methods for names owned by more than one
+# feature; there is no name-based attribute routing.
+
+
+class SkynetWindow(WindowStateAliases, QMainWindow):
+    PAGES: ClassVar[list[tuple[str, str]]] = [
+        ("Dashboard", "home"), ("Prompts", "notes"),
+        ("History", "history"), ("Settings", "settings")]
+
+    def __init__(self, store=None):
+        super().__init__()
+        self._init_data(store)
+        self._init_settings_service()
+        self._init_core_features()
+        self._init_chat_features()
+        self._init_product_feature()
+        self._init_shell_and_theme()
+        self._init_runtime()
+        self._init_generation()
+        self._init_ui()
+        from skynet.ui.shared.theme import presentation_style
+        self.shell_feature.apply_presentation_layout(presentation_style())
+        shadow = getattr(self.chat_page_feature, "composer_shadow", None)
+        if shadow is not None and presentation_style() == "capsule":
+            shadow.setEnabled(False)
+        if os.environ.get("SKYNET_NATIVE_FRAME", "").strip().lower() in (
+            "1", "true", "yes", "on",
+        ):
+            # Escape hatch for comparing the client-side chrome with the
+            # compositor-drawn frame; see skynet/ui/shared/window_chrome.py.
+            self.window_chrome = None
+        else:
+            self.window_chrome = install_window_chrome(self)
+
+    def _init_data(self, store):
+        self.setWindowTitle("Skynet")
+        self.setWindowIcon(icon(DEFAULT_BRAND_ICON, theme_color("accent"), 32))
+        # Leave room for the 800px reading column, the turn navigator, and both
+        # side rails (260px files, 340px subagents) at the default sidebar width,
+        # while clamping to the primary display so smaller screens stay usable.
+        width, height = 1864, 1000
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            if available.width() > 0 and available.height() > 0:
+                width = min(width, max(900, available.width() - 24))
+                height = min(height, max(500, available.height() - 24))
+        self.resize(width, height)
+        # Muffin/Mutter refuses edge tiling when the half-monitor client rect
+        # is smaller than the window minimum. 960x540 is the half of a
+        # 1920x1080 display; keep some margin below both so dragging to a side
+        # or to the top edge can always arm the tile/maximize preview.
+        self.setMinimumSize(900, 500)
+        self.store = store if store is not None else SkynetStore()
+        self.data = self.store.load()
+        self.storage = getattr(self.store, "storage", None)
+        self.connections = self.data["connections"]
+        set_secret_provider(
+            lambda: [
+                profile.get("api_key", "")
+                for profile in self.connections
+                if isinstance(profile, dict)
+            ]
+        )
+        for profile in self.connections:
+            profile["state"] = "Not checked"
+        self.chats = self.data["chats"]
+        self.conversations = ConversationRepository(self.chats)
+        self.conversations.ensure_last_user_submission()
+        self.session_chat_ids = set()
+        self.settings = SettingsMapping(self.data["settings"])
+        self.data["settings"] = self.settings
+        self.recents = RecentChats.from_settings(self.settings)
+        # Features capture these shared mappings during construction.
+        self.requests = TurnStore()
+        self.workers = {}
+        self.turn_registry = TurnRegistry(self.requests)
+        self._inbox_submission_workers = {}
+        self._opencode_inbox_event_cache = {}
+        self._opencode_compactions = {}
+        self._message_queues = {}
+        self.queue = QueueController(self._message_queues)
+        self.session_registry = ChatSessionRegistry(
+            chats=self.chats, requests=self.requests, queue=self.queue,
+            conversations=self.conversations)
+        self._drafts = {}
+        self._context_drafts = {}
+        self._event_expansion = {}
+        self._activity_events = []
+        self._prune_recents()
+        if not self.settings.get("recents_seeded"):
+            self._seed_recents()
+
+    def _init_settings_service(self):
+        # Create the settings writer before features so their injected defaults
+        # bind to the real service. The callbacks resolve features lazily.
+        self.settings_service = SettingsService(
+            self.settings,
+            save=lambda: self.product_feature.save(),
+            schedule=lambda delay_ms=500: self.product_feature.schedule_save(delay_ms),
+            parent=self,
+        )
+        self.settings.attach(self.settings_service)
+        if str(os.environ.get("SKYNET_MOTION", "")).lower() == "off":
+            self.motion = NullMotionDirector(parent=self)
+        else:
+            self.motion = MotionDirector(
+                self, settings=self.settings,
+                settings_service=self.settings_service)
+
+    def _init_core_features(self):
+        init_core_features(self)
+
+
+    def _init_chat_features(self):
+        init_chat_features(self)
+
+
+    def _init_product_feature(self):
+        init_product_feature(self)
+
+
+    def _init_shell_and_theme(self):
+        init_shell_and_theme(self)
+
+
+    def _init_runtime(self):
+        self.pending_project_root = self.settings.get("default_project_root", "")
+        self.pool = TaskRunner(self)
+        self.subagent_pool = TaskRunner(self)
+        self._closing = False
+        self._close_confirmed = False
+        self._quit_requested = False
+        self._product_ready = False
+        self._read_jobs = {}
+        self._diagnostics = deque(maxlen=250)
+        self.subagent_follows = {}
+        self.subagent_followers = {}
+        self._stream_rate_timer = None
+        self._inbox_cancel_workers = {}
+        self._written_files_model = None
+        self._app_tray = None
+        self._app_tray_menu = None
+        self.quiet_model_errors = set()
+        self.live_views = LiveViewRegistry()
+
+    def _init_generation(self):
+        self.generation = GenerationController(
+            self.requests, self.workers, chats=self.chats, connections=self.connections,
+            conversations=self.conversations, surface=HostGenerationSurface(self),
+            request_text=self.chat_runtime_feature.request_text,
+            finalize_subagents=self.chat_runtime_feature.finalize_subagents,
+            finalize_execution_steps=self.chat_runtime_feature.finalize_execution_steps,
+            estimate_context=self.workspace_feature.estimate_chat_context,
+            save=self.product_feature.save,
+            mark_recent_unread=self.recents_feature.mark_recent_unread,
+            notify_completion=lambda request, outcome: self.product_feature.notify_completion(request, outcome),
+            render_chat_list=self.product_feature.render_chat_list,
+            render_dashboard=self.product_feature.render_dashboard_chats,
+            refresh_queue=self.chat_page_feature.refresh_queue,
+            dispatch_queued=self.chat_runtime_feature.dispatch_queued,
+            defer=lambda callback: QTimer.singleShot(0, self, callback),
+            turn_registry=self.turn_registry,
+            compaction_finished=self.chat_runtime_feature.complete_compaction,
+            compaction_failed=self.chat_runtime_feature.fail_compaction,
+        )
+        self._dirty_stream_ids = set()
+        self._stream_render_timer = QTimer(self)
+        self._stream_render_timer.setInterval(40)
+        self._stream_render_timer.timeout.connect(self.chat_runtime_feature.flush_stream_updates)
+
+    def _init_ui(self):
+        self.active_chat_id = None
+        self.selected_connection_id = self.data.get("selected_connection_id", "")
+        self.mirror_controller = None
+        self.shell_feature.build_shell()
+        self.shell_feature.build_pages()
+        from skynet.ui.chat.mirror import MirrorController
+        self.mirror_controller = MirrorController(self)
+        self.mirror_controller.refresh_glyph()
+        self.settings_feature.apply_send_key()
+        self.toast = Toast(self)
+        self.notifier = NotificationService(self)
+        # Draft edits share the settings debounce so one timer coalesces every
+        # non-urgent save before the canonical snapshot is submitted.
+        self.chat_page_feature.composer.textChanged.connect(
+            lambda: self.product_feature.schedule_save(600))
+        self._recovery_save_timer = QTimer(self)
+        self._recovery_save_timer.setInterval(5000)
+        self._recovery_save_timer.timeout.connect(lambda: self.product_feature.save() if self.requests else None)
+        self._recovery_save_timer.start()
+        self.workspace_feature.refresh_connection_choices(save=False)
+        self.product_feature.render_dashboard_chats()
+        self.product_feature.restore_product_state()
+        self.chat_page_feature.apply_chat_surface_settings()
+        self.statusBar().showMessage(self.store.load_warning or "Ready")
+        self.shell_feature.update_window_title()
+        for profile in self.connections:
+            if profile.get("location") == "local":
+                self.connections_feature.test_connection(profile["id"], quiet=True)
+
+
+    def _prune_recents(self):
+        existing = {
+            chat['id'] for chat in self.chats
+            if not chat.get('archived')
+        }
+        self.recents.prune(existing)
+        self.settings.update(self.recents.to_settings())
+
+    def _seed_recents(self):
+        """Give existing users a useful list on the first launch after upgrade."""
+        candidates = [
+            chat for chat in self.chats
+            if not chat.get('archived')
+            and not (not chat_message_count(chat)
+                     and str(chat.get('title') or '') == 'New chat')
+        ]
+
+        def activity(chat):
+            value = chat.get('last_user_submission') or chat.get('updated') or 0
+            try:
+                return float(value)
+            except (TypeError, ValueError, OverflowError):
+                return 0.0
+
+        ordered = sorted(candidates, key=activity, reverse=True)[:RECENT_SEED_LIMIT]
+        self.recents.seed([chat['id'] for chat in ordered])
+        self.settings['recents_seeded'] = True
+        self.settings.update(self.recents.to_settings())
+
+    def _cancel_background_jobs(self):
+        for worker in list(getattr(self, '_inbox_submission_workers', {}).values()):
+            worker.cancel()
+            for signal in (worker.signals.inbox_admitted, worker.signals.failed):
+                try:
+                    signal.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+        getattr(self, '_inbox_submission_workers', {}).clear()
+        for worker in list(getattr(self, '_inbox_cancel_workers', {}).values()):
+            cancel = getattr(worker, 'cancel', None)
+            if callable(cancel):
+                cancel()
+            for signal in (worker.signals.inbox_event, worker.signals.failed):
+                try:
+                    signal.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+        getattr(self, '_inbox_cancel_workers', {}).clear()
+        for job in list(self._read_jobs.values()):
+            job.cancel()
+            for signal in (job.signals.ready, job.signals.failed, job.signals.done):
+                try:
+                    signal.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+        self._read_jobs.clear()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        toast = getattr(self, "toast", None)
+        if toast is not None and toast.isVisible():
+            toast._reposition()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            shell = getattr(self, "shell_feature", None)
+            sync_fullscreen = getattr(shell, "sync_fullscreen_state", None)
+            if callable(sync_fullscreen):
+                sync_fullscreen()
+        if (event.type() == QEvent.Type.WindowStateChange
+                and self.isMinimized()):
+            page = getattr(self, "chat_page_feature", None)
+            release = getattr(page, "release_on_minimize", None)
+            if callable(release):
+                # Let the minimize transition finish before dropping widgets.
+                QTimer.singleShot(0, release)
+
+
+    def eventFilter(self, watched, event):
+        page = getattr(self, "chat_page_feature", None)
+        area = getattr(page, "chat_area", None)
+        if area is not None and watched is area and event.type() == QEvent.Type.Resize:
+            runtime = getattr(self, "chat_runtime_feature", None)
+            overlay = getattr(page, "subagent_overlay", None)
+            if overlay is not None and overlay.isVisible():
+                resize_overlay = getattr(
+                    runtime, "_resize_subagent_overlay", None)
+                if callable(resize_overlay):
+                    resize_overlay()
+                else:
+                    overlay.reposition()
+            files_panel = getattr(page, "written_files_panel", None)
+            if files_panel is not None and files_panel.isVisible():
+                resize_panel = getattr(runtime, "_resize_written_files_panel", None)
+                if callable(resize_panel):
+                    resize_panel()
+                else:
+                    files_panel.reposition()
+            minimap = getattr(page, "turn_minimap", None)
+            if minimap is not None:
+                minimap.schedule_reposition()
+                refresh = getattr(
+                    page, "_update_turn_minimap_viewport", None)
+                if callable(refresh):
+                    refresh()
+        scroll = getattr(page, "chat_scroll", None)
+        if scroll is not None and watched in (scroll, scroll.viewport(), scroll.verticalScrollBar()):
+            if (watched is scroll.viewport() and event.type() == QEvent.Type.Resize
+                    and self.shell_feature.current_page == 'Chat'):
+                self.chat_page_feature.chat_viewport_resized()
+            if event.type() == QEvent.Type.Wheel:
+                self.chat_page_feature.clear_turn_focus()
+                if (event.angleDelta().y() > 0 or event.pixelDelta().y() > 0):
+                    self.chat_page_feature.pause_chat_follow()
+            elif event.type() == QEvent.Type.KeyPress:
+                self.chat_page_feature.clear_turn_focus()
+        return super().eventFilter(watched, event)
+
+    def _apply_startup_visibility(self):
+        if self.settings.get("start_minimized", False):
+            self.showMinimized()
+        elif self.settings.get("window_maximized", False):
+            self.showMaximized()
+
+    def _ensure_app_tray(self):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return False
+        if self._app_tray is None:
+            tray = QSystemTrayIcon(self.windowIcon(), self)
+            tray.setToolTip("Skynet")
+            menu = QMenu(self)
+            menu.addAction("Show Skynet", self._show_from_tray)
+            menu.addAction("Quit Skynet", self._quit_from_tray)
+            tray.setContextMenu(menu)
+            tray.activated.connect(self._tray_activated)
+            tray.show()
+            self._app_tray = tray
+            self._app_tray_menu = menu
+        else:
+            self._app_tray.show()
+        return True
+
+    def _tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
+            self._show_from_tray()
+
+    def _show_from_tray(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _confirm_close_while_running(self):
+        """Ask before quitting while model turns are still executing."""
+        running = len(self.requests)
+        if not running or self._close_confirmed:
+            return True
+        response = "An agent is still running." if running == 1 else (
+            f"{running} agents are still running.")
+        self.raise_()
+        self.activateWindow()
+        confirmed = confirm_action(
+            self,
+            "Close while running?",
+            f"{response} Closing Skynet now will stop the current work.",
+            confirm_text="Close anyway",
+            cancel_text="Keep running",
+            tone="warning",
+            icon_name="alert",
+            default_confirm=False,
+        )
+        if not confirmed:
+            # A quit requested from the tray must return to its normal
+            # close-to-tray behavior instead of quitting on the next close.
+            self._quit_requested = False
+            return False
+        self._close_confirmed = True
+        return True
+
+    def _quit_from_tray(self):
+        self._quit_requested = True
+        if self.close():
+            if self._app_tray is not None:
+                self._app_tray.hide()
+            QApplication.quit()
+        elif self._app_tray is not None:
+            # The close was cancelled or deferred; keep the tray reachable.
+            self._app_tray.show()
+
+    def closeEvent(self, event):
+        settings_feature = getattr(self, "settings_feature", None)
+        cancel_speech_test = getattr(
+            settings_feature, "cancel_speech_microphone_test", None)
+        if callable(cancel_speech_test):
+            cancel_speech_test()
+        if (not self._quit_requested
+                and self.settings.get("close_to_tray", False)
+                and self._ensure_app_tray()):
+            event.ignore()
+            self.hide()
+            return
+        if not self._confirm_close_while_running():
+            event.ignore()
+            return
+        if not self._closing:
+            self._closing = True
+            self._close_started = time.monotonic()
+            controller = getattr(self, "mirror_controller", None)
+            if controller is not None:
+                controller.close_all()
+            geometry = self.normalGeometry() if self.isMaximized() else self.geometry()
+            self.settings["window_geometry"] = [
+                geometry.x(), geometry.y(), geometry.width(), geometry.height()]
+            self.settings["window_maximized"] = self.isMaximized()
+            try:
+                self.chat_page_feature.stop_speech()
+            except Exception:  # noqa: BLE001,S110 - release mic before shutdown
+                pass
+            for worker in list(self.workers.values()):
+                worker.cancel()
+            for worker in list(getattr(self, 'subagent_followers', {}).values()):
+                worker.cancel()
+            self._cancel_background_jobs()
+            settings_feature = getattr(self, "settings_feature", None)
+            maintenance_active = getattr(
+                settings_feature, "history_maintenance_active", None)
+            if callable(maintenance_active) and maintenance_active():
+                cancel_maintenance = getattr(
+                    settings_feature, "cancel_history_maintenance", None)
+                if callable(cancel_maintenance):
+                    cancel_maintenance()
+            close_notifications = getattr(self, "notifier", None)
+            if close_notifications is not None:
+                close_notifications.close_all()
+        settings_feature = getattr(self, "settings_feature", None)
+        maintenance_active = getattr(
+            settings_feature, "history_maintenance_active", None)
+        if callable(maintenance_active) and maintenance_active():
+            # Never save or close the store while maintenance still owns it.
+            self.setEnabled(False)
+            self.statusBar().showMessage("Stopping history maintenance…")
+            event.ignore()
+            QTimer.singleShot(100, self.close)
+            return
+        pools = [self.pool]
+        subagent_pool = getattr(self, 'subagent_pool', None)
+        if subagent_pool is not None:
+            pools.append(subagent_pool)
+        if any(pool.active_threads() for pool in pools):
+            # Reads, inbox submissions, and background subagent followers are
+            # best-effort. Give them a short window to finish, then detach the
+            # pools so closing the window cannot destroy running QRunnables.
+            started = getattr(self, '_close_started', None)
+            if started is None:
+                started = time.monotonic()
+            if time.monotonic() - started < 2.0:
+                event.ignore()
+                self.setEnabled(False)
+                self.statusBar().showMessage("Stopping requests before closing…")
+                QTimer.singleShot(100, self.close)
+                return
+            for pool in pools:
+                if pool.active_threads():
+                    pool.clear()
+                    pool.wait(500)
+        shutdown_threads(1.0)
+        for request_id in list(self.requests):
+            worker = self.workers.get(request_id)
+            if worker and worker.turn_messages:
+                self.requests[request_id]["protocol_messages"] = deepcopy(worker.turn_messages)
+            self.product_feature.on_chat_stopped(request_id)
+        # Flush the newest snapshot (including final request states) with a
+        # bounded wait before the window and process go away.
+        try:
+            self.product_feature.save()
+        except Exception as exc:  # noqa: BLE001 - keep the window open if snapshot creation fails
+            self.statusBar().showMessage(f"Could not save changes: {exc}")
+            saved = False
+        else:
+            saved = self.workspace_feature.shutdown_saves()
+        if not saved:
+            self._closing = False
+            self._close_confirmed = False
+            self.setEnabled(True)
+            event.ignore()
+            if self._app_tray is not None:
+                self._app_tray.show()
+            return
+        event.accept()
+
+    def record_diagnostic(self, *args, **kwargs):
+        """Forward diagnostics to the product feature."""
+        return self.product_feature.record_diagnostic(*args, **kwargs)
+

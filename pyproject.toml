@@ -1,0 +1,406 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skynet-agent-console"
+dynamic = ["version"]
+description = "Desktop client for local and hosted AI model endpoints"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Skynet contributors" }]
+keywords = ["ai", "desktop", "pyside6", "ollama", "opencode"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: MacOS X",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "PySide6>=6.5,<7",
+    "Pygments>=2.15",
+]
+
+[project.urls]
+Homepage = "https://github.com/sebastiandumbrava92/skynet"
+Repository = "https://github.com/sebastiandumbrava92/skynet"
+Issues = "https://github.com/sebastiandumbrava92/skynet/issues"
+Changelog = "https://github.com/sebastiandumbrava92/skynet/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/sebastiandumbrava92/skynet/blob/main/docs"
+
+[project.optional-dependencies]
+# The Inspect graph uses the vendored ``graphcore/`` package in the repository
+# root, so it has no extra runtime dependency.
+keyring = ["keyring>=24"]
+math = ["matplotlib>=3.8,<4"]
+speech = ["faster-whisper>=1.0", "websockets>=12"]
+dev = [
+    "build>=1.2",
+    "matplotlib>=3.8,<4",
+    "pytest>=8",
+    "pytest-cov>=5",
+    "pytest-qt>=4.4",
+    # Pin the lint/type gates to the versions their configurations and typing
+    # fixes were validated against. New Ruff defaults or mypy checks should be
+    # adopted deliberately rather than turning CI red on an unrelated install.
+    "ruff~=0.17.4",
+    "import-linter>=2.0",
+    "mypy~=2.4.1",
+]
+release = [
+    "build>=1.2",
+    "twine>=5",
+    "pyinstaller>=6.10",
+]
+
+[project.scripts]
+skynet = "skynet.app.cli:main"
+
+[project.gui-scripts]
+skynet-desktop = "skynet.app.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "skynet.version.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["skynet*", "graphcore*"]
+
+[tool.setuptools.package-data]
+graphcore = ["py.typed"]
+"skynet.ui.shared.theme" = ["palettes.json"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+# Keep the default loop fast: tests tagged slow are opt-in.
+#   pytest            fast suite
+#   pytest -m slow    only the slow suite
+#   pytest -m ""      everything
+addopts = "-ra -m 'not slow' --strict-markers"
+qt_api = "pyside6"
+markers = [
+    "slow: expensive Qt, timing, or tree-scanning test; run with `pytest -m slow`",
+]
+
+[tool.coverage.run]
+source = ["skynet"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# Vendored third-party code keeps its upstream formatting and lint baselines.
+# ``build`` holds generated setuptools output.
+extend-exclude = ["build", "graphcore"]
+
+[tool.ruff.lint]
+# Extend Ruff's default rule set with the families that are already clean or
+# fixed across the tree. Import order (``I``), pyupgrade (``UP``), and
+# whitespace warnings (``W``) have zero outstanding findings; bugbear (``B``),
+# comprehensions (``C4``), and refurb (``FURB``) had a handful of one-line
+# fixes. Broader sets (``S``, ``RUF``, ``SIM``, ``PTH``) still need triage
+# before they can be enabled.
+extend-select = ["I", "UP", "W", "B", "C4", "C901", "FURB"]
+# Public subsystem modules intentionally re-export names with `import x as x` so
+# linters and type checkers treat them as part of the module's public surface.
+ignore = ["PLC0414"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 25
+
+[tool.importlinter]
+root_package = "skynet"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Subsystem layers"
+type = "layers"
+layers = [
+    "skynet.ui",
+    "skynet.chat",
+    "skynet.providers",
+    "skynet.storage",
+    "skynet.tools",
+    "skynet.settings",
+    "skynet.notifications",
+    "skynet.graph",
+    "skynet.domain",
+    "skynet.platform",
+]
+
+[[tool.importlinter.contracts]]
+name = "Platform is Qt-free"
+type = "forbidden"
+source_modules = ["skynet.platform"]
+forbidden_modules = ["PySide6"]
+
+[[tool.importlinter.contracts]]
+name = "Graph is Qt-free"
+type = "forbidden"
+source_modules = ["skynet.graph"]
+forbidden_modules = ["PySide6"]
+
+[[tool.importlinter.contracts]]
+name = "Settings codecs are Qt-free"
+type = "forbidden"
+source_modules = [
+    "skynet.settings.config",
+    "skynet.settings.config_constants",
+    "skynet.settings.config_primitives",
+    "skynet.settings.config_content",
+    "skynet.settings.config_settings",
+    "skynet.settings.config_profiles",
+    "skynet.settings.schema",
+    "skynet.settings.transfer",
+]
+forbidden_modules = ["PySide6"]
+
+[[tool.importlinter.contracts]]
+name = "Tools are Qt-free"
+type = "forbidden"
+source_modules = [
+    "skynet.tools.runtime",
+    "skynet.tools.schemas",
+    "skynet.tools.written_files",
+]
+forbidden_modules = ["PySide6"]
+
+[[tool.importlinter.contracts]]
+name = "Storage is Qt-free"
+type = "forbidden"
+source_modules = ["skynet.storage"]
+forbidden_modules = ["PySide6"]
+
+[[tool.importlinter.contracts]]
+name = "UI uses subsystem public APIs"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["skynet.ui"]
+forbidden_modules = [
+    "skynet.chat.*",
+    "skynet.notifications.*",
+    "skynet.providers.*",
+    "skynet.storage.*",
+    "skynet.settings.*",
+    "skynet.tools.*",
+]
+
+[[tool.importlinter.contracts]]
+name = "Providers use public subsystem APIs"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["skynet.providers"]
+forbidden_modules = [
+    "skynet.chat.*",
+    "skynet.notifications.*",
+    "skynet.settings.*",
+    "skynet.storage.*",
+    "skynet.tools.*",
+]
+
+[[tool.importlinter.contracts]]
+name = "Chat uses public subsystem APIs"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["skynet.chat"]
+forbidden_modules = [
+    "skynet.notifications.*",
+    "skynet.providers.*",
+    "skynet.settings.*",
+    "skynet.storage.*",
+    "skynet.tools.*",
+]
+
+[[tool.importlinter.contracts]]
+name = "Storage uses public subsystem APIs"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["skynet.storage"]
+forbidden_modules = [
+    "skynet.chat.*",
+    "skynet.notifications.*",
+    "skynet.providers.*",
+    "skynet.settings.*",
+    "skynet.tools.*",
+]
+
+[[tool.importlinter.contracts]]
+name = "Settings uses public subsystem APIs"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["skynet.settings"]
+forbidden_modules = [
+    "skynet.chat.*",
+    "skynet.providers.*",
+    "skynet.storage.*",
+    "skynet.tools.*",
+]
+
+[[tool.importlinter.contracts]]
+name = "Tools use public subsystem APIs"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["skynet.tools"]
+forbidden_modules = [
+    "skynet.chat.*",
+    "skynet.notifications.*",
+    "skynet.providers.*",
+    "skynet.settings.*",
+    "skynet.storage.*",
+]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+files = [
+    "skynet/domain",
+    "skynet/chat",
+    "skynet/providers",
+    "skynet/settings",
+    "skynet/platform",
+    "skynet/graph",
+    "skynet/app",
+    "skynet/ui/ports",
+    "skynet/ui/file_viewer",
+    "skynet/ui/agent",
+    "skynet/ui/connections",
+    "skynet/ui/history",
+    "skynet/ui/models",
+    "skynet/ui/settings",
+    "skynet/ui/shared/audio_pcm.py",
+    "skynet/ui/shared/widgets/buttons.py",
+    "skynet/ui/shared/widgets/labels.py",
+    "skynet/ui/shared/widgets/cards.py",
+    "skynet/ui/shared/widgets/event_helpers.py",
+    "skynet/ui/shared/widgets/components.py",
+    "skynet/ui/shared/widgets/trace_row_base.py",
+    "skynet/ui/shared/widgets/trace_thinking_row.py",
+    "skynet/ui/shared/widgets/trace_tool_row.py",
+    "skynet/ui/shared/widgets/trace_group_row.py",
+    "skynet/ui/shared/widgets/trace_view.py",
+    "skynet/ui/shared/widgets/trace_widgets.py",
+    "skynet/ui/shared/theme/qss.py",
+    "skynet/ui/shared/theme/qss_templates.py",
+    "skynet/ui/shared/theme/syntax_base.py",
+    "skynet/ui/shared/theme/syntax_variants.py",
+    "skynet/ui/shared/theme/syntax.py",
+    "skynet/ui/inspector/shell_export.py",
+    "skynet/ui/inspector/graph_viewport.py",
+    "skynet/ui/chat/mirror_controls.py",
+    "skynet/ui/chat/dictated_text.py",
+    "skynet/ui/chat/speech_dispatch.py",
+    "skynet/ui/chat/speech_model_actions.py",
+    "skynet/tools/runtime.py",
+    "skynet/tools/schemas.py",
+    "skynet/tools/written_files.py",
+    "skynet/notifications/policy.py",
+    "skynet/storage/history_store.py",
+    "skynet/storage/history_sql.py",
+    "skynet/storage/history_codec.py",
+    "skynet/storage/history_writes.py",
+    "skynet/storage/history_schema.py",
+    "skynet/storage/config_store.py",
+    "skynet/storage/recovery_store.py",
+    "skynet/storage/conversations.py",
+]
+
+[[tool.importlinter.contracts]]
+name = "UI shared is a leaf"
+type = "forbidden"
+source_modules = ["skynet.ui.shared"]
+forbidden_modules = [
+    "skynet.ui.agent",
+    "skynet.ui.chat",
+    "skynet.ui.connections",
+    "skynet.ui.dashboard",
+    "skynet.ui.file_viewer",
+    "skynet.ui.history",
+    "skynet.ui.inspector",
+    "skynet.ui.models",
+    "skynet.ui.notifications",
+    "skynet.ui.ports",
+    "skynet.ui.product",
+    "skynet.ui.prompts",
+    "skynet.ui.settings",
+    "skynet.ui.shell",
+    "skynet.ui.workspace",
+]
+
+[[tool.importlinter.contracts]]
+name = "UI ports do not import feature pages"
+type = "forbidden"
+source_modules = ["skynet.ui.ports"]
+forbidden_modules = [
+    "skynet.ui.agent",
+    "skynet.ui.chat",
+    "skynet.ui.connections",
+    "skynet.ui.dashboard",
+    "skynet.ui.file_viewer",
+    "skynet.ui.history",
+    "skynet.ui.inspector",
+    "skynet.ui.models",
+    "skynet.ui.notifications",
+    "skynet.ui.product",
+    "skynet.ui.prompts",
+    "skynet.ui.settings",
+    "skynet.ui.shell",
+    "skynet.ui.workspace",
+]
+
+[[tool.importlinter.contracts]]
+name = "Domain is Qt-free"
+type = "forbidden"
+source_modules = ["skynet.domain"]
+forbidden_modules = ["PySide6"]
+
+[[tool.importlinter.contracts]]
+name = "Domain imports only platform"
+type = "forbidden"
+source_modules = ["skynet.domain"]
+forbidden_modules = [
+    "skynet.app", "skynet.ui", "skynet.chat", "skynet.providers",
+    "skynet.storage", "skynet.settings", "skynet.tools",
+    "skynet.notifications",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only the composition root imports app"
+type = "forbidden"
+source_modules = [
+    "skynet.ui", "skynet.chat", "skynet.providers",
+    "skynet.storage", "skynet.settings", "skynet.tools", "skynet.domain",
+    "skynet.platform", "skynet.notifications",
+]
+forbidden_modules = ["skynet.app"]
+
+[[tool.importlinter.contracts]]
+name = "Platform is a leaf"
+type = "forbidden"
+source_modules = ["skynet.platform"]
+forbidden_modules = [
+    "skynet.app", "skynet.ui", "skynet.chat", "skynet.providers",
+    "skynet.storage", "skynet.settings", "skynet.tools", "skynet.domain",
+    "skynet.notifications",
+]
+
+[[tool.mypy.overrides]]
+module = [
+    "skynet.domain.*",
+    "skynet.platform.*",
+    "skynet.settings.*",
+    "skynet.chat.lifecycle.*",
+    "skynet.storage.*",
+]
+check_untyped_defs = true

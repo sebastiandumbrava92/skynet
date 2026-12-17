@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+release/
+.venv/
+venv/
+env/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Desktop bundle artifacts
+*.AppImage
+*.dmg
+*.msi
+*.pkg
+
+# Test and tool caches
+.pytest_cache/
+.tox/
+.nox/
+.import_linter_cache/
+
+# Local application data
+.skynet/
+skynet.recovered-*.json
+*.log
+*.tmp
+
+# Local secrets and credentials
+.env
+.env.*
+*.pem
+*.p12
+*.pfx
+
+# Editors and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Agents
+.memory/
+AGENTS.md

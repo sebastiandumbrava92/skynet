@@ -1,0 +1,1 @@
+"""Widgets presentation components."""
