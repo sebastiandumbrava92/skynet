@@ -610,6 +610,15 @@ class SettingsFeature(
         host.shell_feature.pages["Settings"] = page
         if old is not None:
             host.shell_feature.stack.removeWidget(old)
+            for name in ("server_settings_button", "memory_summary_label",
+                         "free_memory_button"):
+                widget = getattr(getattr(host, "window", host), name, None)
+                if widget is not None and widget is not old:
+                    try:
+                        if old.isAncestorOf(widget):
+                            setattr(getattr(host, "window", host), name, None)
+                    except (RuntimeError, AttributeError):
+                        pass
             old.deleteLater()
         host.shell_feature.page_index["Settings"] = host.shell_feature.stack.addWidget(page)
         host.shell_feature.stack.setCurrentIndex(host.shell_feature.page_index["Settings"])

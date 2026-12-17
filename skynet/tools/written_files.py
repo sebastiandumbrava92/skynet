@@ -77,11 +77,19 @@ def normalize_feed_path(project_root, raw_path):
         candidate_key = os.path.normcase(candidate)
         if candidate_key == root_key:
             return ''
-        prefix = root_key if root_key == '/' else root_key.rstrip('/') + '/'
-        if not candidate_key.startswith(prefix):
-            return ''
-        relative = candidate[len(prefix):] if not root_key.endswith('/') else candidate[1:]
-        relative = relative.lstrip('/')
+        if root_key == '/':
+            prefix_length = 1
+        else:
+            # On Windows normcase turns '/' into '\\', so derive the prefix
+            # from the normalized root rather than assuming a slash separator.
+            normalized_root = root_key.rstrip('/\\')
+            separator = root_key[len(normalized_root):]
+            prefix = normalized_root + (separator or os.sep)
+            if not candidate_key.startswith(prefix):
+                return ''
+            prefix_length = len(prefix)
+        relative = candidate[prefix_length:]
+        relative = relative.lstrip('/\\')
         return relative if relative and relative not in ('.', '..') else ''
     candidate = posixpath.normpath(value)
     if candidate in ('', '.', '..') or candidate.startswith('../'):

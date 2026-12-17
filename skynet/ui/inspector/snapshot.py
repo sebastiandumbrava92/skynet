@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import OrderedDict
 from collections.abc import Mapping
 
@@ -11,18 +12,23 @@ _CACHE = OrderedDict()
 _MAX_ENTRIES = 12
 
 
+def _digest(value):
+    return hashlib.sha256(
+        str(value).encode("utf-8", "replace")).hexdigest()
+
+
 def _step_signature(step):
     if not isinstance(step, dict):
         return None
     events = tuple(
         (str(event.get("id") or ""), str(event.get("state") or ""),
-         len(str(event.get("output") or "")),
-         len(str(event.get("error") or "")))
+         _digest(event.get("output") or ""),
+         _digest(event.get("error") or ""))
         for event in step.get("events") or []
         if isinstance(event, dict))
     return (
         str(step.get("kind") or ""),
-        len(str(step.get("text") or "")),
+        _digest(step.get("text") or ""),
         step.get("started"),
         step.get("finished"),
         events,
@@ -38,14 +44,14 @@ def _message_signature(message):
         if isinstance(step, dict)) if isinstance(steps, list) else ()
     tool_signature = tuple(
         (str(event.get("id") or ""), str(event.get("state") or ""),
-         len(str(event.get("output") or "")),
-         len(str(event.get("error") or "")))
+         _digest(event.get("output") or ""),
+         _digest(event.get("error") or ""))
         for event in message.get("tool_events") or []
         if isinstance(event, dict))
     return (
         id(message),
-        len(str(message.get("content") or "")),
-        len(str(message.get("thinking") or "")),
+        _digest(message.get("content") or ""),
+        _digest(message.get("thinking") or ""),
         str(message.get("status") or ""),
         step_signature,
         tool_signature,
@@ -57,19 +63,18 @@ def _server_tasks_signature(server_tasks):
         return None
     return tuple(
         (str(task.get("id") or ""), str(task.get("status") or ""),
-         len(str(task.get("output") or "")), task.get("cursor"))
+         _digest(task.get("output") or ""), task.get("cursor"))
         for task in server_tasks if isinstance(task, dict))
 
 
 def _snapshot_key(chat, request, request_id, server_tasks):
     chat = chat if isinstance(chat, dict) else {}
     messages = chat.get("messages") or []
-    last = messages[-1] if messages else None
     chat_signature = (
         str(chat.get("id") or ""),
         id(chat),
         len(messages),
-        _message_signature(last),
+        tuple(_message_signature(message) for message in messages),
     )
     request_signature = None
     if isinstance(request, Mapping):

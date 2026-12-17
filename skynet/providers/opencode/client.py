@@ -93,6 +93,14 @@ def discover_opencode_service():
     if not password and (not url or _is_loopback_service_url(url)):
         for path in config_candidates:
             data = _read_json_file(path)
+            config_url = data.get("url") if isinstance(data.get("url"), str) else ""
+            if config_url:
+                if not url or config_url.rstrip("/") != url.rstrip("/"):
+                    continue
+            elif env_url:
+                # Do not attach a legacy url-less password to an arbitrary
+                # loopback endpoint supplied through OPENCODE_SERVER.
+                continue
             if isinstance(data.get("password"), str) and data["password"]:
                 password = data["password"]
                 break

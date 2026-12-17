@@ -439,8 +439,12 @@ class ProductFeature(
     def _update_chat_status(self):
         host = self.host
         host.dashboard_feature.update_chat_status()
-        if hasattr(host, 'server_settings_button'):
-            host.server_settings_button.setVisible(is_opencode_agent_provider(self.selected_profile()))
+        button = getattr(host, 'server_settings_button', None)
+        if button is not None:
+            try:
+                button.setVisible(is_opencode_agent_provider(self.selected_profile()))
+            except RuntimeError:
+                pass
         self._refresh_settings_visibility()
 
     def _settings_profile(self):

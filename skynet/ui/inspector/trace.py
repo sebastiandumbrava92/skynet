@@ -272,14 +272,17 @@ class TraceView(QWidget):
                     self._selected_key or self.turns.currentData())
         messages = [message for message in self.chat.get("messages") or []
                     if isinstance(message, dict)]
-        last = messages[-1] if messages else {}
+        try:
+            from .snapshot import _message_signature
+            message_signatures = tuple(
+                _message_signature(message) for message in messages)
+        except Exception:  # noqa: BLE001 - cache key must never block rendering
+            message_signatures = tuple(id(message) for message in messages)
         signature = (
             tuple(bool(self._settings().get(key)) for key in (
                 "chat_hide_thinking", "chat_hide_tool_calls", "chat_hide_shell_commands")),
-            id(self.chat), len(messages), id(last),
-            len(last.get("execution_steps") or []),
-            str(last.get("status") or ""),
-            len(str(last.get("content") or "")),
+            id(self.chat), len(messages),
+            message_signatures,
         )
         if signature != self._saved_signature:
             entries = []

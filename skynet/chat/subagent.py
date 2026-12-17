@@ -35,6 +35,30 @@ from skynet.tools import WrittenFilesModel, normalize_feed_path
 READING_COLUMN_WIDTH = 800
 
 
+def visible_scrollbar_width(target):
+    """Return the live vertical scrollbar width, or 0 when it is hidden.
+
+    Accepts either a scroll area or its vertical scrollbar. A hidden QScrollBar
+    can keep its previous/default geometry, so reading its width unconditionally
+    shifts right-anchored rails left as the window narrows. Duck-typed stubs
+    without ``isVisible`` are treated as visible.
+    """
+    if target is None:
+        return 0
+    try:
+        scroll_bar = getattr(target, "verticalScrollBar", None)
+        bar = scroll_bar() if callable(scroll_bar) else target
+        if bar is None:
+            return 0
+        visible = getattr(bar, "isVisible", None)
+        if callable(visible) and not visible():
+            return 0
+        width = getattr(bar, "width", None)
+        return int(width()) if callable(width) else 0
+    except (RuntimeError, TypeError, ValueError):
+        return 0
+
+
 def _page(host):
     """Resolve the chat page lazily; runtime tests may omit it."""
     return getattr(host, "chat_page_feature", None)
@@ -336,12 +360,8 @@ class ChatSubagentMixin:
         area = getattr(page, 'chat_area', None)
         width = area.width() if area is not None else host.width()
         minimap = self._rail_minimap_width() or TURN_MINIMAP_GUTTER
-        scroll_area = getattr(page, 'chat_scroll', None)
-        scroll_bar = getattr(scroll_area, 'verticalScrollBar', None)
-        try:
-            scrollbar = scroll_bar().width() if callable(scroll_bar) else 0
-        except RuntimeError:
-            scrollbar = 0
+        scrollbar = visible_scrollbar_width(
+            getattr(page, 'chat_scroll', None))
         right_side = minimap + side + SIDE_RAIL_INSET + scrollbar
         return width >= READING_COLUMN_WIDTH + 2 * right_side
 

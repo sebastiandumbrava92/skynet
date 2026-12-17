@@ -22,7 +22,7 @@ from skynet.chat.inspection import ActivityEntry, build_activity, is_changed_fil
 
 _HUNK_RE = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 _CREATED_OPERATIONS = frozenset({'created', 'added', 'new', 'wrote'})
-_CHANGE_SOURCES = frozenset({'local', 'server', 'stored'})
+_CHANGE_SOURCES = frozenset({'local', 'server', 'stored', 'unrecorded'})
 
 
 @dataclass(frozen=True)

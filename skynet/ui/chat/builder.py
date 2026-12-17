@@ -116,18 +116,19 @@ class ChatPageBuilderMixin:
         return page
 
     def _make_mirror_glyph_overlay(self, page_layout, page):
-        from skynet.ui.chat.mirror_glyph import MirrorGlyph
-        self.mirror_glyph_overlay = QWidget(page)
-        self.mirror_glyph_overlay.setObjectName("mirrorGlyphOverlay")
-        glyph_layout = QVBoxLayout(self.mirror_glyph_overlay)
-        glyph_layout.setContentsMargins(0, 0, 16, 16)
-        self.mirror_glyph = MirrorGlyph(self.mirror_glyph_overlay)
+        from skynet.ui.chat.mirror_glyph import MirrorGlyphOverlay
+        self.mirror_glyph_overlay = MirrorGlyphOverlay(
+            page,
+            composer_shell=getattr(self, "composer_shell", None),
+            bottom_widgets=(
+                getattr(self, "queue_panel", None),
+                getattr(self, "chat_activity", None),
+            ),
+        )
+        self.mirror_glyph = self.mirror_glyph_overlay.glyph
         self.mirror_glyph.clicked.connect(self._toggle_mirror_glyph)
-        glyph_layout.addWidget(self.mirror_glyph)
-        page_layout.addWidget(
-            self.mirror_glyph_overlay, 0, 0,
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
         self.mirror_glyph_overlay.raise_()
+        self.mirror_glyph_overlay.schedule_reposition()
 
     def _apply_presentation_layout(self):
         """Apply the active style's reading and composer metrics in place."""

@@ -163,6 +163,8 @@ class OpenCodeAgentWorker(OpenCodeAgentEventsMixin, QRunnable):
         in as the suffix that was not streamed yet.
         """
         message_id = self._assistant_id(data)
+        if message_id and message_id in self._completed_assistant_ids:
+            return False
         if message_id:
             self._assistant_message_id = message_id
         key = self._stream_key(kind, data)
@@ -643,10 +645,19 @@ class OpenCodeAgentWorker(OpenCodeAgentEventsMixin, QRunnable):
             if self.cancelled:
                 self.signals.stopped.emit(self.request_id)
                 return
+            if self.cancelled:
+                self.signals.stopped.emit(self.request_id)
+                return
             self._client = OpenCodeClient(
                 self.profile.get("url") or "", self.profile.get("api_key") or "",
                 proxy_url=self.proxy_url)
+            if self.cancelled:
+                self.signals.stopped.emit(self.request_id)
+                return
             session = self._ensure_session()
+            if self.cancelled:
+                self.signals.stopped.emit(self.request_id)
+                return
             self.session_id = session["id"]
             self.signals.session_ready.emit(self.request_id, self.session_id)
             self._start_stream()
@@ -676,6 +687,9 @@ class OpenCodeAgentWorker(OpenCodeAgentEventsMixin, QRunnable):
                     if 'HTTP 404' not in str(exc):
                         raise
                 current = self._client.get_session(self.session_id) or {}
+                if self.cancelled:
+                    self.signals.stopped.emit(self.request_id)
+                    return
                 if self._observer_should_finish(
                         current,
                         pending_forms=pending_forms,

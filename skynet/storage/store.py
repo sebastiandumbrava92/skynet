@@ -340,6 +340,7 @@ class SkynetStore:
         for profile in data["connections"]:
             if not profile["api_key"]:
                 stored = self.get_secret(profile["id"])
+                saved = stored
                 if (stored and is_insecure_key_transport(
                         {**profile, "api_key": stored})
                         and not profile.get("allow_insecure_http")):
@@ -348,10 +349,12 @@ class SkynetStore:
                     self._withheld_secrets.add(profile["id"])
                     stored = ""
                 profile["api_key"] = stored
-                if stored:
+                if saved:
                     # Remember keys loaded from the keyring so the first save
                     # does not rewrite them and trigger an unnecessary prompt.
-                    self._saved_secrets[profile["id"]] = stored
+                    # A withheld key stays remembered so switching the profile
+                    # to a secure endpoint can restore it without a restart.
+                    self._saved_secrets[profile["id"]] = saved
             if profile["location"] == "local" and profile["provider"] == "Ollama":
                 profile["api_key"] = ""
 

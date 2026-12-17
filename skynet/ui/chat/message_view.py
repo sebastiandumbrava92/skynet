@@ -389,7 +389,9 @@ class MessageViewFeature:
             toggle.setToolTip(tooltip)
             toggle.setAccessibleName(
                 "Collapse prompt" if expanded_now else label_text)
-            content.setText(full_text if expanded_now else preview["text"])
+            visible_text = full_text if expanded_now else preview["text"]
+            content.setText(visible_text)
+            content.setProperty("plainText", visible_text)
             if rearrange:
                 anchor = layout.indexOf(content)
                 if anchor >= 0:
@@ -440,6 +442,7 @@ class MessageViewFeature:
             content = WrappingLabel(
                 preview["text"] if collapsed else prompt_text, frame)
             content.setObjectName("userText")
+            content.setProperty("plainText", content.text())
             content.setTextFormat(Qt.TextFormat.PlainText)
             content.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
             if collapsed:

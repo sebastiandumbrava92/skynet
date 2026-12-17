@@ -514,7 +514,8 @@ def _live_turn(messages, request, request_id, ordinal):
     last_user = ""
     for message in reversed(messages):
         if isinstance(message, dict) and message.get("role") == "user":
-            last_user = _message_content(message).splitlines()[0][:120]
+            lines = _message_content(message).splitlines()
+            last_user = lines[0][:120] if lines else ""
             break
     return ActivityTurn(
         key=f"live:{request_id}",

@@ -755,14 +755,36 @@ class APIWorker(QRunnable):
             return self._open_abortable(request, timeout)
         return self._open_safely(request, timeout)
 
+    def _release_tracked_connection(self, connection=None):
+        with self._response_lock:
+            if connection is None:
+                connection, self._connection = self._connection, None
+            elif self._connection is connection:
+                self._connection = None
+        if connection is not None:
+            try:
+                connection.close()
+            except OSError:
+                pass
+
     def _open_safely(self, request, timeout):
         try:
             return open_safely(request, timeout=timeout, proxy_url=self.proxy_url,
                                on_connection=self._track_connection)
         except urllib.error.HTTPError as exc:
-            detail = provider_error_detail(
-                exc, secrets=(self.profile.get("api_key"),))[:1600]
+            try:
+                detail = provider_error_detail(
+                    exc, secrets=(self.profile.get("api_key"),))[:1600]
+            finally:
+                try:
+                    exc.close()
+                except (OSError, ValueError):  # boundary: response cleanup
+                    pass
+                self._release_tracked_connection()
             raise RuntimeError(f"HTTP {exc.code}: {detail or exc.reason}") from exc
+        except Exception:  # boundary: cleanup on provider failure
+            self._release_tracked_connection()
+            raise
 
     def _track_connection(self, connection):
         with self._response_lock:
@@ -838,7 +860,9 @@ class APIWorker(QRunnable):
             detail = str(exc).lower()
             if ("stream_options" not in payload or "stream_options" not in detail
                     or not any(code in detail for code in ("http 400", "http 422"))):
+                self._release_tracked_connection()
                 raise
+            self._release_tracked_connection()
             payload.pop("stream_options")
             request.data = json.dumps(payload).encode()
             response = self._open(request)

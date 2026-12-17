@@ -133,7 +133,7 @@ def _snapshot_complete(path) -> bool:
     return any(root.glob("vocabulary.*"))
 
 
-def _whisper_snapshot_path(repo) -> str:
+def _whisper_snapshot_path(repo, expected_revision: str = "") -> str:
     """Return a complete cached snapshot path, or an empty string."""
     if repo is None:
         return ""
@@ -141,6 +141,10 @@ def _whisper_snapshot_path(repo) -> str:
     if not revisions:
         return ""
     for revision in revisions:
+        commit_hash = getattr(revision, "commit_hash", None)
+        if (expected_revision and commit_hash is not None
+                and str(commit_hash).lower() != expected_revision.lower()):
+            continue
         snapshot_path = getattr(revision, "snapshot_path", None)
         if snapshot_path is None:
             # Minimal cache fixtures without paths represent an available repo.
@@ -160,7 +164,8 @@ def whisper_model_cached(model: str) -> bool:
             getattr(revision, "snapshot_path", None) is None
             for revision in revisions):
         return True
-    return bool(_whisper_snapshot_path(repo))
+    return bool(_whisper_snapshot_path(
+        repo, WHISPER_MODEL_REVISIONS.get(model, "")))
 
 
 def whisper_model_cache_size(model: str) -> int:
@@ -740,7 +745,8 @@ def _local_model(name: str, *, status=None, progress=None, cancel_event=None):
             model_path = name
             if repo_id:
                 cached_snapshot = _whisper_snapshot_path(
-                    _cached_whisper_repo(name))
+                    _cached_whisper_repo(name),
+                    WHISPER_MODEL_REVISIONS.get(name, ""))
                 if cached_snapshot:
                     model_path = cached_snapshot
                     report(100)

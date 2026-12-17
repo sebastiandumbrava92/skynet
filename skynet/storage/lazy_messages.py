@@ -75,10 +75,14 @@ class LazyMessages(list):
 
     def __eq__(self, other):
         self._ensure()
+        if isinstance(other, LazyMessages):
+            other._ensure()
         return list.__eq__(self, other)
 
     def __ne__(self, other):
         self._ensure()
+        if isinstance(other, LazyMessages):
+            other._ensure()
         return list.__ne__(self, other)
 
     def __repr__(self):

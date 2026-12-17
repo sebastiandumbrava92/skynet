@@ -816,7 +816,10 @@ def coerce(key: str, value):
     if kind == "float":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise SettingsValidationError(f"{key} expects a number")
-        value = float(value)
+        try:
+            value = float(value)
+        except OverflowError as exc:
+            raise SettingsValidationError(f"{key} expects a finite number") from exc
         if not math.isfinite(value):
             raise SettingsValidationError(f"{key} expects a finite number")
         if entry.minimum is not None:

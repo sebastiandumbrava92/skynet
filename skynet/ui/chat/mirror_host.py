@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtGui import QGuiApplication
 
 from skynet.chat import build_generation_view
+from skynet.chat.subagent import visible_scrollbar_width
 from skynet.platform.constants import (
     SIDE_RAIL_INSET,
     SUBAGENT_RAIL_WIDTH,
@@ -349,12 +350,8 @@ class MirrorHost:
         area = getattr(page, "chat_area", None)
         width = area.width() if area is not None else self.mirror_window.width()
         minimap = self._rail_minimap_width() or TURN_MINIMAP_GUTTER
-        scroll_area = getattr(page, "chat_scroll", None)
-        scroll_bar = getattr(scroll_area, "verticalScrollBar", None)
-        try:
-            scrollbar = scroll_bar().width() if callable(scroll_bar) else 0
-        except RuntimeError:
-            scrollbar = 0
+        scrollbar = visible_scrollbar_width(
+            getattr(page, "chat_scroll", None))
         right_side = minimap + side + SIDE_RAIL_INSET + scrollbar
         return width >= READING_COLUMN_WIDTH + 2 * right_side
 

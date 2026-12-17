@@ -49,9 +49,18 @@ def redact_text(text, *, limit=1600, secrets=()):
     text = re.sub(
         r'(?i)("(?:[A-Za-z0-9_.-]*(?:api[_-]?key|password|secret|token|authorization|credential|private[_-]?key)|key)"\s*:\s*")[^"]*(")',
         r'\1[redacted]\2', text)
+    # Separate quoted-value patterns avoid a backreference inside the repeated
+    # group, which backtracks quadratically on unterminated quoted secrets.
+    key_prefix = (
+        r'(?i)(?<![A-Za-z0-9_.-])'
+        r'((?:[A-Za-z0-9_.-]*(?:api[_-]?key|password|secret|token|'
+        r'private[_-]?key)|key)\s*[=:]\s*)')
     text = re.sub(
-        r'(?i)((?:[A-Za-z0-9_.-]*(?:api[_-]?key|password|secret|token|private[_-]?key)|key)\s*[=:]\s*)(["\'])(?:\\.|(?!\2).)*\2',
-        r'\1\2[redacted]\2', text)
+        key_prefix + r'"(?:\\.|[^"\\])*"',
+        r'\1"[redacted]"', text)
+    text = re.sub(
+        key_prefix + r"'(?:\\.|[^'\\])*'",
+        r"\1'[redacted]'", text)
     text = re.sub(
         r'(?i)((?:[A-Za-z0-9_.-]*(?:api[_-]?key|password|secret|token|private[_-]?key)|key)\s*[=:]\s*)[^&\s,}]+',
         r'\1[redacted]', text)

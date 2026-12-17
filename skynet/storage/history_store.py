@@ -562,6 +562,11 @@ class HistoryStore:
                 raw_messages = chat.get("messages")
                 raw_project_root = chat.get("project_root", "")
                 try:
+                    # Capture exact snapshots before normalization strips the
+                    # transient revision_snapshot key from shared message dicts.
+                    record_chat_revisions(
+                        connection, chat_id, raw_messages,
+                        project_root=raw_project_root)
                     if is_normalized:
                         conversation = chat
                         for key in _CHAT_COLUMN_KEYS:
@@ -579,9 +584,6 @@ class HistoryStore:
                         failed_ids.add(chat_id)
                     log.warning("Skipping unserializable conversation %s: %s", chat_id, exc)
                     continue
-                record_chat_revisions(
-                    connection, chat_id, raw_messages,
-                    project_root=raw_project_root)
                 if existing.get(chat_id) == digest:
                     continue
                 changed.append(row)

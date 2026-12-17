@@ -128,12 +128,18 @@ class CompletionSession(QObject):
             request_timeout=int(spec.timeout), proxy_url=spec.proxy_url,
         )
         self._worker = worker
-        worker.signals.content.connect(self._on_content)
-        worker.signals.thinking.connect(self._on_thinking)
-        worker.signals.metrics.connect(self._on_metrics)
-        worker.signals.finished.connect(self._on_finished)
-        worker.signals.stopped.connect(self._on_stopped)
-        worker.signals.failed.connect(self._on_failed)
+        worker.signals.content.connect(
+            lambda rid, text, w=worker: self._on_content(rid, text, worker=w))
+        worker.signals.thinking.connect(
+            lambda rid, text, w=worker: self._on_thinking(rid, text, worker=w))
+        worker.signals.metrics.connect(
+            lambda rid, values, w=worker: self._on_metrics(rid, values, worker=w))
+        worker.signals.finished.connect(
+            lambda rid, w=worker: self._on_finished(rid, worker=w))
+        worker.signals.stopped.connect(
+            lambda rid, w=worker: self._on_stopped(rid, worker=w))
+        worker.signals.failed.connect(
+            lambda rid, error, w=worker: self._on_failed(rid, error, worker=w))
         self.pool.start(worker)
         timeout = float(self._spec.timeout)
         if timeout > 0:
@@ -150,43 +156,44 @@ class CompletionSession(QObject):
         except Exception as exc:  # noqa: BLE001 - boundary: cancellation is best effort
             log.debug("Provider cancellation failed: %s", exc)
 
-    def _matches(self, request_id: str) -> bool:
+    def _matches(self, request_id: str, worker=None) -> bool:
         return bool(
             self._spec is not None
             and self._worker is not None
+            and (worker is None or worker is self._worker)
             and str(request_id) == self._spec.request_id
         )
 
-    def _on_content(self, request_id: str, text: str) -> None:
-        if not self._matches(request_id) or not text:
+    def _on_content(self, request_id: str, text: str, *, worker=None) -> None:
+        if not self._matches(request_id, worker) or not text:
             return
         self._text.append(str(text))
         self.content.emit(request_id, str(text))
 
-    def _on_thinking(self, request_id: str, text: str) -> None:
-        if not self._matches(request_id) or not text:
+    def _on_thinking(self, request_id: str, text: str, *, worker=None) -> None:
+        if not self._matches(request_id, worker) or not text:
             return
         self._thinking.append(str(text))
         self.thinking_delta.emit(request_id, str(text))
 
-    def _on_metrics(self, request_id: str, values) -> None:
-        if not self._matches(request_id) or not isinstance(values, Mapping):
+    def _on_metrics(self, request_id: str, values, *, worker=None) -> None:
+        if not self._matches(request_id, worker) or not isinstance(values, Mapping):
             return
         self._usage.update(dict(values))
         self.metrics.emit(request_id, dict(self._usage))
 
-    def _on_finished(self, request_id: str) -> None:
-        if not self._matches(request_id):
+    def _on_finished(self, request_id: str, *, worker=None) -> None:
+        if not self._matches(request_id, worker):
             return
         self._finish("complete")
 
-    def _on_stopped(self, request_id: str) -> None:
-        if not self._matches(request_id) or self._timed_out:
+    def _on_stopped(self, request_id: str, *, worker=None) -> None:
+        if not self._matches(request_id, worker) or self._timed_out:
             return
         self._finish("cancelled")
 
-    def _on_failed(self, request_id: str, error: str) -> None:
-        if not self._matches(request_id):
+    def _on_failed(self, request_id: str, error: str, *, worker=None) -> None:
+        if not self._matches(request_id, worker):
             return
         self._finish("failed", error=str(error))
 

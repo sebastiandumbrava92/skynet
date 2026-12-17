@@ -547,7 +547,10 @@ class ProductDiagnosticsMixin:
             (f"History database {self._format_bytes(payload.get('history_db_bytes'))}"
              f" · {payload.get('conversations', 0)} conversations"),
         ]
-        summary.setText("\n".join(lines))
+        try:
+            summary.setText("\n".join(lines))
+        except RuntimeError:
+            pass
 
     def _free_memory_now(self):
         host = self.host
@@ -555,11 +558,17 @@ class ProductDiagnosticsMixin:
         release = getattr(page, "release_inactive_memory", None)
         if not callable(release):
             return
-        host.free_memory_button.setEnabled(False)
+        button = getattr(host, "free_memory_button", None)
+        if button is not None:
+            button.setEnabled(False)
         try:
             result = release(include_views=True)
         finally:
-            host.free_memory_button.setEnabled(True)
+            if button is not None:
+                try:
+                    button.setEnabled(True)
+                except RuntimeError:
+                    pass
         self._refresh_diagnostics()
         if callable(getattr(self, "show_toast", None)):
             self.show_toast(

@@ -7,8 +7,8 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QWidget
 
 from skynet.chat.subagent import ChatSubagentMixin
-from skynet.platform.constants import SUBAGENT_RAIL_WIDTH
-from skynet.ui.chat.subagent import SubagentOverlay
+from skynet.platform.constants import SIDE_RAIL_INSET, SUBAGENT_RAIL_WIDTH
+from skynet.ui.chat.subagent import SubagentOverlay, SubagentPanel
 
 
 def _child(session_id="sub-1", status="running"):
@@ -48,6 +48,59 @@ def test_subagent_rail_leaves_room_for_the_turn_minimap():
     area.width = lambda: 1600
     host.width = lambda: 1600
     assert rail._rail_has_room(SUBAGENT_RAIL_WIDTH)
+
+
+def test_rail_has_room_ignores_hidden_scrollbar_width():
+    area = SimpleNamespace(width=lambda: 1568)
+    scroll = SimpleNamespace(
+        verticalScrollBar=lambda: SimpleNamespace(
+            isVisible=lambda: False,
+            width=lambda: 100,
+        ))
+    host = SimpleNamespace(
+        width=lambda: 1568,
+        chat_page_feature=SimpleNamespace(
+            chat_area=area,
+            chat_scroll=scroll,
+            turn_minimap=SimpleNamespace(
+                surface_enabled=lambda: True,
+                reserved_width=lambda: 34),
+        ),
+    )
+    rail = _RoomRail(host)
+
+    # The hidden scrollbar's stale 100px geometry must not consume rail room.
+    assert rail._rail_has_room(SUBAGENT_RAIL_WIDTH)
+
+
+def test_subagent_rail_stays_right_anchored_with_hidden_scrollbar(qtbot):
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(604, 650)
+    scrollbar = SimpleNamespace(isVisible=lambda: False, width=lambda: 100)
+    overlay = SubagentOverlay(host, scrollbar=scrollbar)
+    qtbot.addWidget(overlay)
+
+    overlay.upsert_child(_child())
+    overlay.show_cards()
+    overlay.reposition()
+
+    assert overlay.x() == host.width() - overlay.width() - SIDE_RAIL_INSET
+
+
+def test_subagent_rail_reserves_visible_scrollbar(qtbot):
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(604, 650)
+    scrollbar = SimpleNamespace(isVisible=lambda: True, width=lambda: 7)
+    overlay = SubagentOverlay(host, scrollbar=scrollbar)
+    qtbot.addWidget(overlay)
+
+    overlay.upsert_child(_child())
+    overlay.show_cards()
+    overlay.reposition()
+
+    assert overlay.x() == host.width() - overlay.width() - 11 - SIDE_RAIL_INSET
 
 
 def test_subagent_rail_collapses_and_returns_with_available_room(qtbot):
@@ -177,3 +230,149 @@ def test_turn_minimap_returns_when_a_subagent_started_while_chat_was_hidden(
     window._quit_requested = True
     assert window.close()
     qtbot.waitUntil(lambda: not window.isVisible(), timeout=5000)
+
+
+def test_collapsed_subagent_rail_fits_permission_toast(qtbot):
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(1600, 800)
+    host.show()
+    overlay = SubagentOverlay(host)
+    qtbot.addWidget(overlay)
+
+    child = _child(status="running")
+    overlay.upsert_child(child)
+    overlay.hide_stack()
+    assert overlay.toast.isHidden()
+
+    waiting = dict(child, status="waiting_for_approval")
+    overlay.upsert_child(waiting)
+    overlay.notify_attention(waiting)
+    qtbot.wait(20)
+
+    assert overlay.toast.isVisible()
+    assert overlay.toast.height() >= overlay.toast.heightForWidth(
+        overlay.toast.width())
+    assert overlay.height() >= (
+        overlay.pill.height() + overlay.toast.height())
+    overlay.toast.dismiss()
+
+
+def test_subagent_permission_toast_shows_even_when_rail_is_hidden(qtbot):
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(1600, 800)
+    host.show()
+    overlay = SubagentOverlay(host)
+    qtbot.addWidget(overlay)
+    assert not overlay.isVisible()
+
+    overlay.notify_attention({
+        "id": "sub-1",
+        "title": "Child session",
+        "status": "waiting_for_approval",
+    })
+    qtbot.wait(20)
+
+    assert overlay.isVisible()
+    assert overlay.shell.isHidden()
+    assert overlay.toast.isVisible()
+    assert overlay.toast.height() >= overlay.toast.heightForWidth(
+        overlay.toast.width())
+    overlay.toast.dismiss()
+
+
+def test_subagent_rail_repositions_when_shown_with_scrollbar(qtbot):
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(604, 650)
+    visible = {"value": False}
+    scrollbar = SimpleNamespace(
+        isVisible=lambda: visible["value"],
+        width=lambda: 7,
+        installEventFilter=lambda _watched: None,
+    )
+    overlay = SubagentOverlay(host, scrollbar=scrollbar)
+    qtbot.addWidget(overlay)
+
+    overlay.upsert_child(_child())
+    overlay.show_cards()
+    overlay.reposition()
+    assert overlay.x() == host.width() - overlay.width() - SIDE_RAIL_INSET
+
+    # The chat page was hidden when the overlay first positioned itself; its
+    # scrollbar is only visible once the page is shown again.
+    visible["value"] = True
+    host.show()
+    qtbot.wait(20)
+
+    assert overlay.x() == host.width() - overlay.width() - 11 - SIDE_RAIL_INSET
+
+
+def test_subagent_rail_repositions_when_scrollbar_appears(qtbot):
+    from PySide6.QtWidgets import QScrollArea
+
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(604, 650)
+    host.show()
+    scroll = QScrollArea(host)
+    scroll.setGeometry(0, 0, 604, 650)
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setWidget(QWidget())
+    scroll.show()
+    overlay = SubagentOverlay(host, scrollbar=scroll.verticalScrollBar())
+    qtbot.addWidget(overlay)
+
+    overlay.upsert_child(_child())
+    overlay.show_cards()
+    overlay.reposition()
+    assert overlay.x() == host.width() - overlay.width() - SIDE_RAIL_INSET
+
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+    bar_width = scroll.verticalScrollBar().width()
+    qtbot.waitUntil(
+        lambda: overlay.x() == host.width() - overlay.width() - bar_width - 4
+        - SIDE_RAIL_INSET,
+        timeout=1000,
+    )
+
+
+def test_dismissed_subagent_reappears_when_it_becomes_active(qtbot):
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(1600, 800)
+    overlay = SubagentOverlay(host)
+    qtbot.addWidget(overlay)
+
+    overlay.upsert_child(_child("sub-1", "completed"))
+    overlay.remove_child("sub-1")
+    assert "sub-1" not in overlay._cards
+
+    overlay.upsert_child(_child("sub-1", "running"))
+    assert "sub-1" in overlay._cards
+    assert "sub-1" in overlay._states
+
+
+def test_subagent_panel_follows_new_child_transcript(qtbot):
+    panel = SubagentPanel()
+    qtbot.addWidget(panel)
+    panel.set_state({
+        "id": "sub-1",
+        "status": "running",
+        "content": "first child",
+    })
+    panel._follow = False
+    panel.set_state({
+        "id": "sub-1",
+        "status": "running",
+        "content": "first child more",
+    })
+    assert not panel._follow
+
+    panel.set_state({
+        "id": "sub-2",
+        "status": "running",
+        "content": "second child",
+    })
+    assert panel._follow

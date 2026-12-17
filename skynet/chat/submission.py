@@ -346,7 +346,7 @@ class ChatSubmissionMixin:
             target["attached_files"], target["profile"], target["model"],
             queued, delivery)
         if handled:
-            return user_message
+            return user_message if user_message is not None else True
         self._start_submission_worker(
             target["chat"], target["profile"], target["model"],
             user_message, queued)
@@ -412,7 +412,7 @@ class ChatSubmissionMixin:
             None, delivery, send_options=options,
             view_payload=True, source_view=source_view)
         if handled:
-            return user_message
+            return user_message if user_message is not None else True
         self._start_submission_worker(
             target["chat"], target["profile"], target["model"],
             user_message, None, send_options=options, view_payload=True)

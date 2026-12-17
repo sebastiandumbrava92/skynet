@@ -220,8 +220,11 @@ def build_file_snapshot(
     else:
         stored, revision_error = [], ""
         request_id, request = (None, None)
+    history_chat = dict(chat)
+    if target.root:
+        history_chat["project_root"] = target.root
     history = build_file_history(
-        chat,
+        history_chat,
         target.resolved,
         request=request,
         request_id=request_id,

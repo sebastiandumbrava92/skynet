@@ -146,6 +146,8 @@ class GoogleLiveSpeechWorker(LiveSpeechWorkerBase):
         server = payload.get("serverContent") or payload.get("server_content")
         if not isinstance(server, dict):
             return False
+        if server.get("turnComplete") or server.get("turn_complete"):
+            state["turn_complete"] = True
         finalized_event = False
         interim = server.get("interimInputTranscription")
         if interim is None:
@@ -242,7 +244,10 @@ class GoogleLiveSpeechWorker(LiveSpeechWorkerBase):
         if raw is None:
             return False
         finalized = self._handle_message(raw, state, last_emitted)
-        return bool(session_ending and finalized)
+        if finalized:
+            state["final_seen"] = True
+            state.pop("final_deadline", None)
+        return bool(session_ending and state.get("turn_complete"))
 
     def _google_session_loop(
             self, connection, state: dict[str, Any],
@@ -273,6 +278,9 @@ class GoogleLiveSpeechWorker(LiveSpeechWorkerBase):
                     self._finish_event.is_set()
                     or now - started_at
                     >= GOOGLE_LIVE_SESSION_ROLLOVER_SECONDS):
+                state.pop("turn_complete", None)
+                state.pop("final_seen", None)
+                state.pop("final_deadline", None)
                 rollover, ending_at = self._start_google_ending(
                     connection, pending_audio, now)
                 session_ending = True
@@ -282,8 +290,15 @@ class GoogleLiveSpeechWorker(LiveSpeechWorkerBase):
             if self._receive_google_message(
                     connection, state, last_emitted, session_ending):
                 return True, rollover
-            if session_ending and time.monotonic() >= ending_at:
-                return True, rollover
+            if session_ending:
+                now = time.monotonic()
+                if state.get("final_seen"):
+                    deadline = state.setdefault(
+                        "final_deadline", now + 0.2)
+                    if now >= deadline:
+                        return True, rollover
+                if now >= ending_at:
+                    return True, rollover
         return False, rollover
 
     def _handle_google_session_complete(

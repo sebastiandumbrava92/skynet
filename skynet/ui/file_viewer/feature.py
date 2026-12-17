@@ -546,6 +546,8 @@ class FileViewerFeature:
             tab.restore_state(restore_state)
         tab.set_encoding(snapshot.encoding)
         reader_state = self._pending_reader_state.pop(snapshot.resolved, None)
+        if reader_state is None and restore_state is not None:
+            reader_state = restore_state
         if reader_state is not None:
             tab.restore_reader_state(reader_state)
         self._present_window(window)

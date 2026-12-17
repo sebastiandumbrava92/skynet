@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -59,7 +60,47 @@ DEFAULT_HISTORY_LIMIT = 100
 
 _PARAM_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
 _WRITE_RE = re.compile(
-    r"^\s*(CREATE|MERGE|SET|REMOVE|DELETE|DETACH|DROP|INSERT)\b", re.IGNORECASE)
+    r"\b(CREATE|MERGE|SET|REMOVE|DELETE|DETACH|DROP|INSERT)\b", re.IGNORECASE)
+
+
+def _is_write_query(expression: str) -> bool:
+    """Return whether a Cypher expression contains a write clause.
+
+    Strip comments and quoted literals first so keywords inside string values
+    or comments do not count, and match write clauses anywhere in the query
+    (not only at the start).
+    """
+    cleaned: list[str] = []
+    index = 0
+    length = len(expression)
+    while index < length:
+        char = expression[index]
+        if char in "'\"`":
+            quote = char
+            index += 1
+            while index < length:
+                if expression[index] == "\\":
+                    index += 2
+                    continue
+                if expression[index] == quote:
+                    index += 1
+                    break
+                index += 1
+            cleaned.append(" ")
+            continue
+        if expression.startswith("//", index):
+            end = expression.find("\n", index)
+            index = length if end < 0 else end + 1
+            cleaned.append(" ")
+            continue
+        if expression.startswith("/*", index):
+            end = expression.find("*/", index + 2)
+            index = length if end < 0 else end + 2
+            cleaned.append(" ")
+            continue
+        cleaned.append(char)
+        index += 1
+    return bool(_WRITE_RE.search("".join(cleaned)))
 
 _REFERENCE = (
     ("MATCH (n:Node) RETURN n LIMIT 25", "MATCH — match nodes"),
@@ -662,14 +703,14 @@ class QueryPanel(QWidget):
 
         self.history_list = QListWidget()
         self.history_list.itemDoubleClicked.connect(
-            lambda item: self._load_query(item.text()))
+            lambda item: self._load_query(self._list_query(item)))
         self.drawers.addItem(self.history_list, "History")
 
         saved = QWidget()
         saved_layout = QVBoxLayout(saved)
         self.saved_list = QListWidget()
         self.saved_list.itemDoubleClicked.connect(
-            lambda item: self._load_query(item.text()))
+            lambda item: self._load_query(self._list_query(item)))
         saved_layout.addWidget(self.saved_list, 1)
         save_current = QPushButton("Save current query")
         save_current.clicked.connect(
@@ -726,12 +767,22 @@ class QueryPanel(QWidget):
     def _populate_history(self) -> None:
         self.history_list.clear()
         for query in self._history[-DEFAULT_HISTORY_LIMIT:]:
-            self.history_list.addItem(query.splitlines()[0][:80])
+            item = QListWidgetItem(query.splitlines()[0][:80])
+            item.setData(Qt.ItemDataRole.UserRole, query)
+            self.history_list.addItem(item)
 
     def _populate_favorites(self) -> None:
         self.saved_list.clear()
         for entry in self._favorites:
-            self.saved_list.addItem(entry.get("name", "query"))
+            item = QListWidgetItem(entry.get("name", "query"))
+            item.setData(Qt.ItemDataRole.UserRole, entry.get("query", ""))
+            self.saved_list.addItem(item)
+
+    def _list_query(self, item: Any) -> str:
+        value = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(value, str) and value:
+            return value
+        return item.text()
 
     def _populate_reference(self) -> None:
         self.reference_list.clear()
@@ -945,7 +996,7 @@ class QueryPanel(QWidget):
                 "Missing parameter(s): " + ", ".join(missing)
                 + ". Values have been added to the Parameters drawer.", error=True)
             return
-        if self._read_only and _WRITE_RE.search(expression):
+        if self._read_only and _is_write_query(expression):
             self._set_message(
                 "Read-only mode: writes to the disposable projection are disabled. "
                 "Allow writes in the Settings drawer to run this query.", error=True)

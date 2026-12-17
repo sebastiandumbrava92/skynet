@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import QRect
+
 
 def _open_chat_window(qtbot, profile_home):
     from skynet.app.window import SkynetWindow
@@ -101,6 +103,46 @@ def test_composer_context_placement_moves_selectors_and_inspect(qtbot, profile_h
         assert project.currentText() == "project-a"
         assert model.count() == 1
         assert project.count() == 1
+    finally:
+        _close_window(qtbot, window)
+
+
+def test_mirror_glyph_yields_to_composer_when_window_contracts(
+        qtbot, profile_home):
+    window = _open_chat_window(qtbot, profile_home)
+    page = window.chat_page_feature
+    try:
+        page.mirror_glyph.set_state(visible=True, has_mirror=False)
+        page_widget = page.mirror_glyph_overlay.parentWidget()
+
+        def page_rect(widget):
+            origin = widget.mapTo(page_widget, widget.rect().topLeft())
+            return QRect(origin, widget.size())
+
+        window.resize(900, 700)
+        qtbot.wait(30)
+        glyph = page_rect(page.mirror_glyph)
+        shell = page_rect(page.composer_shell)
+        send = page_rect(page.send_button)
+        assert not glyph.intersects(shell)
+        assert not glyph.intersects(send)
+        assert page_widget.rect().contains(glyph)
+        assert glyph.bottom() < shell.top()
+
+        # While a turn is running, the activity footer shows its elapsed timer
+        # above the composer; the glyph must yield above that row as well.
+        page.chat_activity.show()
+        qtbot.wait(30)
+        glyph = page_rect(page.mirror_glyph)
+        activity = page_rect(page.chat_activity)
+        assert not glyph.intersects(activity)
+        assert glyph.bottom() < activity.top()
+
+        window.resize(1400, 700)
+        qtbot.wait(30)
+        glyph = page_rect(page.mirror_glyph)
+        shell = page_rect(page.composer_shell)
+        assert glyph.left() > shell.right()
     finally:
         _close_window(qtbot, window)
 

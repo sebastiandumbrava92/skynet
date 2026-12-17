@@ -37,8 +37,11 @@ class ConversationSearchFeature:
                 view.setExtraSelections([])
             for view in frame.findChildren(QLabel):
                 if view.objectName() == 'userText' and index < len(messages):
+                    plain = view.property("plainText")
+                    if not isinstance(plain, str):
+                        plain = messages[index].get('content', '')
                     view.setTextFormat(Qt.TextFormat.PlainText)
-                    view.setText(messages[index].get('content', ''))
+                    view.setText(plain)
 
     def _reset_conversation_search(self):
         surface = self.surface

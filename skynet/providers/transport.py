@@ -37,9 +37,17 @@ _CREDENTIAL_HEADERS = frozenset({
 })
 
 
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+
+
 def _is_restricted_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        return _is_restricted_ip(addr.ipv4_mapped)
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return _is_restricted_ip(addr.ipv4_mapped)
+        if addr.is_site_local:
+            return True
+    if isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NETWORK:
+        return True
     return (
         addr.is_loopback
         or addr.is_private
@@ -87,8 +95,11 @@ def _verify_redirect_peer(request) -> None:
         raise urllib.error.URLError("Refusing redirect to private or local address")
     try:
         infos = socket.getaddrinfo(host, parsed.port or 80, type=socket.SOCK_STREAM)
-    except OSError:
-        return
+    except OSError as exc:
+        # Fail closed: a transient lookup failure must not skip the check and
+        # let the subsequent connection resolve the host unchecked.
+        raise urllib.error.URLError(
+            "Could not verify redirect target address") from exc
     for info in infos:
         sockaddr = info[4]
         if not sockaddr:
@@ -96,6 +107,29 @@ def _verify_redirect_peer(request) -> None:
         addr = _parse_literal_ip(str(sockaddr[0]))
         if addr is not None and _is_restricted_ip(addr):
             raise urllib.error.URLError("Refusing redirect to private or local address")
+
+
+def _verify_connected_socket(sock, request) -> None:
+    """Verify the actual connected peer after DNS resolution, pinning the check."""
+    if not getattr(request, "_skynet_forbid_private_peer", False):
+        return
+    if sock is None:
+        return
+    try:
+        peer = sock.getpeername()
+    except OSError as exc:
+        raise urllib.error.URLError(
+            "Could not verify connected peer address") from exc
+    if not peer:
+        return
+    addr = _parse_literal_ip(str(peer[0]))
+    if addr is not None and _is_restricted_ip(addr):
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        raise urllib.error.URLError(
+            "Refusing connection to private or local address")
 
 
 class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -121,10 +155,13 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         if old_origin and old_origin[0] == "https" and new_origin[0] == "http":
             raise urllib.error.HTTPError(
                 redirected.full_url, code, "Refusing HTTPS-to-HTTP redirect", headers, fp)
-        old_public = not (old_origin and _is_restricted_literal_host(old_origin[1]))
+        old_restricted = bool(
+            old_origin and _is_restricted_literal_host(old_origin[1]))
+        old_public = not old_restricted
         forbid_private = bool(getattr(req, "_skynet_forbid_private_peer", False))
+        new_restricted = _is_restricted_literal_host(new_origin[1])
         if forbid_private or old_public:
-            if _is_restricted_literal_host(new_origin[1]):
+            if new_restricted:
                 raise urllib.error.HTTPError(
                     redirected.full_url,
                     code,
@@ -134,6 +171,17 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
                 )
             if forbid_private or old_origin != new_origin:
                 redirected._skynet_forbid_private_peer = True
+        elif new_restricted and (
+                not old_restricted or new_origin[1] != old_origin[1]):
+            # A local service must not bounce the client to a different
+            # restricted host (for example a cloud metadata endpoint).
+            raise urllib.error.HTTPError(
+                redirected.full_url,
+                code,
+                "Refusing redirect to private or local address",
+                headers,
+                fp,
+            )
         if old_origin != new_origin:
             for store in (
                     getattr(redirected, "headers", None),
@@ -149,13 +197,31 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 class _SafePeerHandler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
     """Enforce DNS-resolved peer checks on cross-origin redirects when direct."""
 
+    @staticmethod
+    def _guarded_connection(klass, host, request, **kwargs):
+        connection = klass(host, **kwargs)
+        original_connect = connection.connect
+
+        def guarded_connect():
+            original_connect()
+            _verify_connected_socket(connection.sock, request)
+
+        connection.connect = guarded_connect
+        return connection
+
     def http_open(self, request):
         _verify_redirect_peer(request)
-        return super().http_open(request)
+        return self.do_open(
+            lambda host, **kwargs: self._guarded_connection(
+                _HTTPConnection, host, request, **kwargs),
+            request)
 
     def https_open(self, request):
         _verify_redirect_peer(request)
-        return super().https_open(request)
+        return self.do_open(
+            lambda host, **kwargs: self._guarded_connection(
+                _HTTPSConnection, host, request, **kwargs),
+            request)
 
 
 def _validated_url(url):
@@ -243,8 +309,16 @@ class _ConnectionTrackingHandler(urllib.request.HTTPHandler, urllib.request.HTTP
         self.on_connection = on_connection
         self.check_peer = check_peer
 
-    def _connection(self, cls, host, **kwargs):
+    def _connection(self, cls, host, request=None, **kwargs):
         connection = cls(host, **kwargs)
+        if request is not None:
+            original_connect = connection.connect
+
+            def guarded_connect():
+                original_connect()
+                _verify_connected_socket(connection.sock, request)
+
+            connection.connect = guarded_connect
         self.on_connection(connection)
         return connection
 
@@ -252,13 +326,15 @@ class _ConnectionTrackingHandler(urllib.request.HTTPHandler, urllib.request.HTTP
         if self.check_peer:
             _verify_redirect_peer(request)
         return self.do_open(
-            lambda host, **kw: self._connection(_HTTPConnection, host, **kw), request)
+            lambda host, **kw: self._connection(
+                _HTTPConnection, host, request=request, **kw), request)
 
     def https_open(self, request):
         if self.check_peer:
             _verify_redirect_peer(request)
         return self.do_open(
-            lambda host, **kw: self._connection(_HTTPSConnection, host, **kw), request)
+            lambda host, **kw: self._connection(
+                _HTTPSConnection, host, request=request, **kw), request)
 
 
 def open_safely(request, timeout, proxy_url="", *, on_connection=None):
@@ -490,14 +566,20 @@ def _redirect_request_pooled(request, status, new_url):
         raise ValueError("Refusing redirect to unsupported scheme")
     if old_origin and old_origin[0] == "https" and new_origin[0] == "http":
         raise ValueError("Refusing HTTPS-to-HTTP redirect")
-    old_public = not (old_origin and _is_restricted_literal_host(old_origin[1]))
+    old_restricted = bool(
+        old_origin and _is_restricted_literal_host(old_origin[1]))
+    old_public = not old_restricted
     forbid_private = bool(
         getattr(request, "_skynet_forbid_private_peer", False))
+    new_restricted = _is_restricted_literal_host(new_origin[1])
     if forbid_private or old_public:
-        if _is_restricted_literal_host(new_origin[1]):
+        if new_restricted:
             raise ValueError("Refusing redirect to private or local address")
         if old_origin != new_origin:
             forbid_private = True
+    elif new_restricted and (
+            not old_restricted or new_origin[1] != old_origin[1]):
+        raise ValueError("Refusing redirect to private or local address")
     headers = {}
     for name, value in request.header_items():
         headers[name] = value
@@ -552,6 +634,10 @@ def pooled_open_safely(request, timeout, proxy_url="", *, on_connection=None):
                     _release_pooled_connection(key, connection, False)
                     raise
             try:
+                if getattr(current, "_skynet_forbid_private_peer", False):
+                    if connection.sock is None:
+                        connection.connect()
+                    _verify_connected_socket(connection.sock, current)
                 connection.request(method, path, body=body, headers=headers)
                 response = connection.getresponse()
                 break
@@ -636,16 +722,18 @@ class AbortableStream:
     @staticmethod
     def _make_connection(parsed, timeout):
         if parsed.scheme == "https":
-            return http.client.HTTPSConnection(
+            return _HTTPSConnection(
                 parsed.hostname, parsed.port, timeout=timeout,
                 context=ssl.create_default_context())
-        return http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=timeout)
+        return _HTTPConnection(parsed.hostname, parsed.port, timeout=timeout)
 
     def open(self):
         """Send the request and block until headers arrive, or abort."""
         with self._lock:
             connection = self._connection
             if self._closed or connection is None:
+                raise InterruptedError("Stream connection was aborted")
+            if getattr(connection, "_aborted", False):
                 raise InterruptedError("Stream connection was aborted")
         parsed = urlsplit(self.url)
         path = parsed.path or "/"
@@ -665,6 +753,9 @@ class AbortableStream:
             self._closed = True
             connection = self._connection
         if connection is None:
+            return
+        if hasattr(connection, "abort"):
+            connection.abort()
             return
         sock = connection.sock
         try:

@@ -33,11 +33,11 @@ def _clock(value) -> str:
 
     try:
         timestamp = float(value or 0)
-    except (TypeError, ValueError):
+        if timestamp <= 0:
+            return ""
+        return datetime.fromtimestamp(timestamp).strftime("%H:%M:%S")
+    except (TypeError, ValueError, OSError, OverflowError):
         return ""
-    if timestamp <= 0:
-        return ""
-    return datetime.fromtimestamp(timestamp).strftime("%H:%M:%S")
 
 
 def _short_model(value: str) -> str:

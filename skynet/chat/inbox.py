@@ -122,9 +122,13 @@ class InboxController:
             self.refresh_queue()
         self.render_chat_list()
         self.render_dashboard()
+        proxy_url = str(self.settings.get('proxy_url', '') or '')
+        worker_kwargs = {'files': []}
+        if proxy_url:
+            worker_kwargs['proxy_url'] = proxy_url
         worker = self.worker_factory(
             profile, message['inbox_submission_id'], session_id,
-            user_message_content(message), delivery, files=[])
+            user_message_content(message), delivery, **worker_kwargs)
         worker.signals.inbox_admitted.connect(self.on_admitted)
         worker.signals.failed.connect(self.on_failed)
         self.submission_workers[message['inbox_submission_id']] = worker

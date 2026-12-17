@@ -220,13 +220,18 @@ class OpenAILiveSpeechWorker(LiveSpeechWorkerBase):
             item_id = str(payload.get("item_id") or "")
             transcript = payload.get("transcript")
             state["outstanding"].discard(item_id)
+            finalized_items = state.setdefault("finalized_items", set())
+            already_finalized = bool(
+                item_id and (item_id in state["completed"]
+                             or item_id in finalized_items))
             if item_id:
                 state["completed"].add(item_id)
-            if isinstance(transcript, str):
+            if isinstance(transcript, str) and not already_finalized:
                 text = transcript.strip()
-                if text and (not state["finalized"]
-                             or state["finalized"][-1] != text):
+                if text:
                     state["finalized"].append(text)
+                    if item_id:
+                        finalized_items.add(item_id)
             state["deltas"].pop(item_id, None)
             if state["active_item_id"] == item_id:
                 state["active_item_id"] = ""
@@ -284,11 +289,12 @@ class OpenAILiveSpeechWorker(LiveSpeechWorkerBase):
     @staticmethod
     def _finalize_active_item(state: dict[str, Any]) -> None:
         active = state["active_item_id"]
-        if active:
+        if (active and active not in state["completed"]
+                and active not in state.setdefault("finalized_items", set())):
             delta = str(state["deltas"].get(active, "") or "").strip()
-            finalized = state["finalized"]
-            if delta and (not finalized or finalized[-1] != delta):
-                finalized.append(delta)
+            if delta:
+                state["finalized"].append(delta)
+                state["finalized_items"].add(active)
         state["deltas"].clear()
         state["active_item_id"] = ""
 

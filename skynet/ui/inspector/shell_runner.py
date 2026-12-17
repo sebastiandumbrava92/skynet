@@ -78,6 +78,15 @@ class ShellCommandRunner:
 
     def run(self, command, cwd):
         self.stop()
+        old = self.process
+        if old is not None:
+            try:
+                old.readyReadStandardOutput.disconnect()
+                old.finished.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            old.deleteLater()
+            self.process = None
         self.label.setText(f"$ {command}")
         self.label.setToolTip(cwd or "~")
         self.status.setText("running")
@@ -90,8 +99,11 @@ class ShellCommandRunner:
             QProcess.ProcessChannelMode.MergedChannels)
         if cwd:
             process.setWorkingDirectory(cwd)
-        process.readyReadStandardOutput.connect(self.read_output)
-        process.finished.connect(self.process_finished)
+        process.readyReadStandardOutput.connect(
+            lambda proc=process: self.read_output(proc))
+        process.finished.connect(
+            lambda code, status, proc=process: self.process_finished(
+                code, status, proc))
         self.process = process
         if os.name == "nt":
             program = os.environ.get("COMSPEC", "cmd.exe")
@@ -99,7 +111,9 @@ class ShellCommandRunner:
         else:
             process.start("/bin/sh", ["-c", command])
 
-    def read_output(self):
+    def read_output(self, process=None):
+        if process is not None and process is not self.process:
+            return
         if self.process is None:
             return
         data = bytes(self.process.readAllStandardOutput()).decode(
@@ -128,7 +142,9 @@ class ShellCommandRunner:
         cursor.removeSelectedText()
         self.output.moveCursor(QTextCursor.MoveOperation.End)
 
-    def process_finished(self, exit_code, _exit_status):
+    def process_finished(self, exit_code, _exit_status, process=None):
+        if process is not None and process is not self.process:
+            return
         self.read_output()
         self._trim_output(force=True)
         self.status.setText(f"exit {exit_code}")

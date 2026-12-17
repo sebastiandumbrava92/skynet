@@ -289,6 +289,7 @@ class OpenCodeSubagentEventsMixin:
                 return
             child['tool_map'][raw_id] = event
         event = self._finalize_tool_event(event, data, completed, state)
+        child['tool_map'][raw_id] = event
         self._store_child_tool(child, event)
 
     def _store_child_tool(self, child, event):

@@ -42,7 +42,9 @@ class LocalStreamingSpeechWorker(LiveSpeechWorkerBase):
 
     def set_speech_active(self, active: bool) -> None:
         self._speech_active = bool(active)
-        if not self._speech_active:
+        if self._speech_active:
+            self._pause_event.clear()
+        else:
             self._pause_event.set()
 
     def _decode(self, pcm: bytes | bytearray, finalized: list[str],

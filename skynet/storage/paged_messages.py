@@ -92,8 +92,6 @@ class PagedMessages(list):
         for offset, message in enumerate(messages):
             if isinstance(message, dict):
                 self._window[start + offset] = message
-        if messages:
-            self._first_load()
 
     def _load_page(self, index):
         with self._lock:
@@ -130,6 +128,13 @@ class PagedMessages(list):
                     self._total = self._base_total
                 return self._all
             messages = list(self._load_all() or [])
+            # Preserve in-place mutations made through page objects; reloading
+            # from disk creates fresh dicts and would otherwise discard them.
+            for index, message in self._window.items():
+                if 0 <= index < len(messages):
+                    if messages[index] != message:
+                        self._dirty_materialized = True
+                    messages[index] = message
             if self._appended:
                 messages.extend(self._appended)
                 self._dirty_materialized = True

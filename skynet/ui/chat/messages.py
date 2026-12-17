@@ -19,6 +19,19 @@ from skynet.ui.shared.widgets.context_menu import standardize_context_menu
 
 
 class ChatMessagesMixin:
+    @classmethod
+    def _flatten_tool_steps(cls, steps):
+        flat = []
+        for step in steps if isinstance(steps, list) else ():
+            if not isinstance(step, dict):
+                continue
+            kind = step.get("kind")
+            if kind in ("aggregate", "work") and isinstance(step.get("children"), list):
+                flat.extend(cls._flatten_tool_steps(step["children"]))
+            elif kind == "tools":
+                flat.append(step)
+        return flat
+
     def _message_tool_events(self, message, steps=None):
         """Return every tool event for the turn summary.
 
@@ -28,7 +41,7 @@ class ChatMessagesMixin:
         """
         values = dict(message) if isinstance(message, dict) else {}
         if isinstance(steps, list):
-            values["execution_steps"] = steps
+            values["execution_steps"] = self._flatten_tool_steps(steps)
         return tool_events_for_message(values)
 
     def _message_time_text(self, timestamp):

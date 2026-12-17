@@ -35,6 +35,7 @@ _STRIPPED_IMPORT_PROFILE_KEYS = frozenset({
     "api_key",
     "allow_insecure_http",
     "last_error",
+    "ollama_server_environment",
 })
 
 

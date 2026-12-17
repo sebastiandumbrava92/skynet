@@ -514,8 +514,12 @@ class ToolRuntime:
             result = self._run_tool(name, arguments, event)
             self._update_event_metadata(name, arguments, result, event)
             output = self._clamp_tool_output(name, arguments, result, event)
-            state = 'cancelled' if self.stop.is_set() else 'completed'
-            if isinstance(result, dict) and result.get('error'):
+            changed = (isinstance(result, dict)
+                       and result.get('changed') is True)
+            state = ('completed' if changed or not self.stop.is_set()
+                     else 'cancelled')
+            if (state != 'cancelled' and isinstance(result, dict)
+                    and result.get('error')):
                 state = 'failed'
         except PermissionError as exc:
             output = json.dumps({'error': str(exc), 'denied': True}); state = 'denied'
@@ -780,7 +784,8 @@ class ToolRuntime:
             before if before_readable else None, after)
         if snapshot is not None:
             event['revision_snapshot'] = snapshot
-        return {'path': display_path, 'bytes_written': len(after.encode('utf-8'))}
+        return {'path': display_path, 'changed': True,
+                'bytes_written': len(after.encode('utf-8'))}
 
     def change_file(self, name, arguments, event):
         path = self.edit_path(arguments['path'])

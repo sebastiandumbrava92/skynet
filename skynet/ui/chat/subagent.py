@@ -1,7 +1,7 @@
 """Read-only sidecar UI for OpenCode subagent child sessions."""
 import time
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from skynet.chat.subagent import visible_scrollbar_width
 from skynet.domain.chat_data import transcript_execution_steps
 from skynet.domain.status import (
     SUBAGENT_ACTIVE_STATUSES as _ACTIVE,
@@ -223,6 +224,9 @@ class SubagentCard(QFrame):
         agent = state.get('agent') or ''
         elapsed = _elapsed(state)
         self.meta.setText(' · '.join(part for part in (agent, elapsed) if part))
+        self.setAccessibleName(
+            f"Subagent {_title(state)} · {_status_text(state.get('status'))}"
+            + (f' · {elapsed}' if elapsed else ''))
 
 
 class SubagentPanel(QFrame):
@@ -284,6 +288,11 @@ class SubagentPanel(QFrame):
             self.set_state(self._state)
 
     def set_state(self, state):
+        previous_id = self._state.get('id') if isinstance(self._state, dict) else None
+        if str(state.get('id') or '') != str(previous_id or ''):
+            # Opening a different child starts at the live end of its transcript
+            # even if the previous child was left scrolled up.
+            self._follow = True
         self._state = dict(state)
         steps = _trace_steps(self._state, self._settings)
         self.trace.set_steps(steps, live=self._state.get('status') not in _TERMINAL)
@@ -380,6 +389,9 @@ class SubagentOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._scrollbar = scrollbar
+        install = getattr(scrollbar, 'installEventFilter', None)
+        if callable(install):
+            install(self)
         self._settings = settings if isinstance(settings, dict) else {}
         self._states = {}
         self._cards = {}
@@ -555,6 +567,7 @@ class SubagentOverlay(QWidget):
             self.scroll.setVisible(visible)
             self.stack.setVisible(visible)
             self.stack_header.setVisible(visible)
+            self._fit()
             return
         self._apply_rail_room()
 
@@ -569,8 +582,16 @@ class SubagentOverlay(QWidget):
 
     def upsert_child(self, state):
         sid = state.get('id') if isinstance(state, dict) else ''
-        if not isinstance(sid, str) or not sid or sid in self._dismissed:
+        if not isinstance(sid, str) or not sid:
             return
+        if sid in self._dismissed:
+            status = str(state.get('status') or '').lower()
+            if status in _ACTIVE:
+                # A dismissed child that becomes active again (for example a
+                # server_maybe_running follow-up) must reappear in the rail.
+                self._dismissed.discard(sid)
+            else:
+                return
         if not self._surface_enabled:
             return
         new = sid not in self._states
@@ -620,6 +641,9 @@ class SubagentOverlay(QWidget):
         self.toast.show_message(
             f"Subagent needs permission · {_title(state)}",
             lambda: self.show_child(sid), timeout=7000)
+        # Showing the toast changes the overlay height, and the overlay may
+        # still be hidden when only a dismissed child needs attention.
+        self._fit()
 
     def remove_child(self, sid):
         self._dismissed.add(sid)
@@ -799,13 +823,33 @@ class SubagentOverlay(QWidget):
 
     # -- geometry ----------------------------------------------------
 
+    def eventFilter(self, watched, event):
+        if (watched is self._scrollbar and event.type() in (
+                QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.Resize)):
+            self._schedule_fit()
+        return super().eventFilter(watched, event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Reposition when the chat page becomes visible again: the scrollbar
+        # and parent geometry may have changed while the overlay was hidden.
+        if self._surface_enabled:
+            self.reposition()
+
     def _fit(self):
         if not self._surface_enabled:
             self.hide()
             return
-        if not self._order and self.toast.isHidden():
-            self.hide()
-            return
+        if not self._order:
+            if self.toast.isHidden():
+                self.hide()
+                return
+            # A permission toast can outlive the last card (for example when
+            # the child was dismissed); show only the toast, not an empty rail.
+            self.shell.hide()
+            self.scroll.hide()
+            self.stack.hide()
+            self.stack_header.hide()
         self.show()
         self.raise_()
         self.reposition()
@@ -838,10 +882,9 @@ class SubagentOverlay(QWidget):
         self.setFixedHeight(max(40, height))
         scrollbar = 0
         if self._scrollbar is not None:
-            try:
-                scrollbar = self._scrollbar.width() + 4
-            except RuntimeError:
-                scrollbar = 0
+            scrollbar = visible_scrollbar_width(self._scrollbar)
+            if scrollbar:
+                scrollbar += 4
         x = max(8, parent.width() - width - scrollbar - SIDE_RAIL_INSET)
         self.move(x, SIDE_RAIL_INSET)
         self.raise_()
@@ -857,8 +900,13 @@ class SubagentOverlay(QWidget):
         layout = self.layout()
         margins = layout.contentsMargins()
         height = margins.top() + margins.bottom()
-        if self.toast.isVisible():
-            height += self.toast.sizeHint().height() + layout.spacing()
+        toast_visible = self.toast.isVisible()
+        if toast_visible:
+            height += self.toast.sizeHint().height()
+        if not self.shell.isVisible():
+            return height
+        if toast_visible:
+            height += layout.spacing()
         shell_layout = self.shell.layout()
         shell_margins = shell_layout.contentsMargins()
         height += shell_margins.top() + shell_margins.bottom()

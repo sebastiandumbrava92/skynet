@@ -220,7 +220,6 @@ class LiveSpeechWorkerBase(QRunnable):
                     continue
                 with self._connection_lock:
                     self._connection = connection
-                reconnects = 0
                 if reset_state is not None:
                     reset_state(state)
                 action = "stop"
@@ -246,6 +245,9 @@ class LiveSpeechWorkerBase(QRunnable):
                     continue
                 finally:
                     _close_live_connection(self, connection, self._close_label)
+                # Reset the reconnect budget only after a session that actually
+                # connected and returned normally, not merely on connect().
+                reconnects = 0
                 if action == "finished":
                     finished_ok = True
                     break

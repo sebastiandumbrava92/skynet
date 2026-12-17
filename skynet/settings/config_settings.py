@@ -386,7 +386,7 @@ def _cfg_inspector_activity_layout(value):
         result["widths"] = widths
     for key in ("wrap", "output_wrap"):
         if key in value:
-            result[key] = bool(value.get(key))
+            result[key] = _cfg_bool(value.get(key), False)
     return result
 
 
@@ -417,7 +417,7 @@ def _cfg_file_viewer_tabs(value):
     if not isinstance(value, list):
         return []
     result = []
-    for item in value[:20]:
+    for item in value:
         if not isinstance(item, dict):
             continue
         absolute_path = _cfg_text(item.get("absolute_path"), "")
@@ -443,7 +443,7 @@ def _cfg_file_viewer_recent(value):
     if not isinstance(value, list):
         return []
     result = []
-    for item in value[:10]:
+    for item in value:
         if not isinstance(item, dict):
             continue
         absolute_path = _cfg_text(item.get("absolute_path"), "")

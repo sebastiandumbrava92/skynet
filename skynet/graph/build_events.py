@@ -296,11 +296,11 @@ def _format_time(value) -> str:
 
     try:
         timestamp = float(value or 0)
-    except (TypeError, ValueError):
+        if timestamp <= 0:
+            return ""
+        return datetime.fromtimestamp(timestamp).strftime("%H:%M:%S")
+    except (TypeError, ValueError, OSError, OverflowError):
         return ""
-    if timestamp <= 0:
-        return ""
-    return datetime.fromtimestamp(timestamp).strftime("%H:%M:%S")
 
 
 def format_tokens(value: int) -> str:
@@ -490,12 +490,18 @@ def _message_events_for_message(
         str(item["event"].get("id") or item["event"].get("call_id") or "")
         for item in events if item["kind"] == "tool"
     }
+    seen_tool_objects = {
+        id(item["event"]) for item in events if item["kind"] == "tool"
+    }
     for event in _tool_events(message):
         identity = str(event.get("id") or event.get("call_id") or "")
         if identity and identity in seen_tools:
             continue
+        if not identity and id(event) in seen_tool_objects:
+            continue
         if identity:
             seen_tools.add(identity)
+        seen_tool_objects.add(id(event))
         events.append({
             "kind": "tool",
             "lane": "tool",
