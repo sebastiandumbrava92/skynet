@@ -1,22 +1,39 @@
 # Skynet
 
-Skynet is a desktop client for local and hosted AI model endpoints. It combines
-streaming chat, project-aware agent tools, local conversation history, provider
-management, and a themeable PySide6 interface in a single application.
+**A desktop AI workspace for local and hosted models.** Skynet can do the work —
+read, search, edit files, and run commands — while you stay in control of what
+runs and what changes. Streaming chat, project-aware tools, per-turn inspection,
+and a themeable PySide6 interface live in one native application.
+
+![Skynet demo: a prompt is typed and sent, the live run streams tool activity, an approval is clicked, and the test result shows 2 passed in 0.02s](https://raw.githubusercontent.com/sebastiandumbrava92/skynet/main/docs/assets/readme-hero.gif)
+
+*Ask → watch the work → approve once → verify the result.*
 
 ## Features
 
 - **Multiple providers:** Supports Ollama (local or cloud), OpenAI-compatible
-  endpoints, DeepSeek, Google Gemini, the OpenCode API, and local OpenCode
-  servers.
-- **Streaming chat:** Live responses, reasoning traces, tool activity, usage
-  metrics, queued prompts, and per-turn inspection.
-- **Project-aware agent tools:** File listing, reading, searching, writing,
-  editing, and shell command execution with approval and edit-scope controls.
-- **History and export:** Searchable local SQLite history, Markdown and JSON
-  export, and automatic redaction of known credentials.
-- **Themes and motion:** Dark, light, and signature themes with configurable
-  animation and navigation styles.
+  endpoints such as LM Studio and vLLM, DeepSeek, Google Gemini, the OpenCode
+  API, and local OpenCode servers.
+- **Streaming chat with visible work:** Live responses, reasoning traces, tool
+  activity, usage metrics, queued prompts, and per-turn inspection. Transcript
+  output can collapse work, summarize actions, or reveal thinking while keeping
+  the full trace one click away.
+- **Project-aware agent tools with approvals:** File listing, reading,
+  searching, writing, and editing plus shell command execution with approval
+  prompts, edit-scope controls, and per-project allowlists. File tools stay
+  inside the selected project root unless external edits are explicitly
+  allowed.
+- **Inspect every turn:** Review activity, file changes and diffs, context
+  usage, and execution traces in the Inspector, with a read-only File Viewer
+  for full files and earlier revisions.
+- **Voice input when you want it:** Optional dictation through cloud speech
+  providers or local Whisper (`faster-whisper`), with a live signal meter in
+  the composer. Speech input is off until enabled in settings.
+- **Local history and export:** Searchable SQLite conversation history,
+  Markdown and JSON export, and automatic redaction of known credentials.
+- **Themes, motion, and presentation styles:** Dark, light, and signature
+  themes (Graphite by default), Classic / Layered / Capsule presentation styles,
+  and configurable animation, motion, and navigation settings.
 - **Desktop integration:** System tray notifications, quiet hours, and
   per-event notification controls.
 
@@ -45,6 +62,11 @@ Ubuntu), pass `--break-system-packages` or install inside a virtual environment.
 Optional keyring and local Whisper support are included by default; customize
 with `--python PATH`, `--system`, `--editable`, `--no-keyring`, or
 `--no-speech`. Run `./install.sh --help` for all options.
+
+The installer reuses an already installed compatible `setuptools` build backend
+instead of downloading one, and retries without optional extras if they cannot
+be fetched. Installing from a checkout therefore works offline when the core
+dependencies are already present.
 
 To uninstall Skynet and remove its desktop entry while keeping your profile
 data:
@@ -148,6 +170,12 @@ packaging/build_bundle.sh               # Build PyInstaller desktop bundle in di
 
 See [docs/distribution.md](docs/distribution.md) for the release checklist, PyPI
 publishing, and platform notes.
+
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md)
+for the local workflow and quality gates, and report security issues privately
+as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
