@@ -9,7 +9,7 @@ and a themeable PySide6 interface live in one native application.
 
 *Prompt → watch the work → approve once → verify the result.*
 
-[Watch the trailer on YouTube](https://youtube.com/shorts/hbuIGMkjS7w?feature=share)
+[Watch the trailer on YouTube](https://youtube.com/shorts/hbuIGMkjS7w)
 
 ## Features
 
