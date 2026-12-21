@@ -71,8 +71,13 @@ class ChatTurnMixin:
         turn['weight'] += content + thinking + 80 * tools
         turn['elapsed'] += cls._turn_elapsed(message)
 
-    def _turn_rows(self, messages, running):
+    def _turn_rows(self, messages, running, base_index=0):
         """Build minimap rows from transcript messages.
+
+        ``base_index`` is the transcript ordinal of the first supplied
+        message. Paged transcripts pass a trailing window as a plain list, so
+        without the offset every vertex would be addressed relative to the
+        window instead of the conversation.
 
         Pending queued prompts are not part of the rendered transcript yet, so
         they must not become click targets or claim the live response. Once a
@@ -80,9 +85,10 @@ class ChatTurnMixin:
         """
         turns = []
         current = None
-        for index, message in enumerate(messages or ()):
+        for local_index, message in enumerate(messages or ()):
             if not isinstance(message, dict):
                 continue
+            index = base_index + local_index
             if (is_pending_queue_message(message)
                     or is_cancelled_queue_message(message)):
                 continue
@@ -151,11 +157,12 @@ class ChatTurnMixin:
             return
         chat = self.active_chat()
         messages = (chat or {}).get('messages', [])
+        window_start = 0
         window = getattr(messages, "window", None)
         if callable(window):
             total = len(messages)
-            messages = window(
-                max(0, total - MINIMAP_PAGED_MESSAGES), total)
+            window_start = max(0, total - MINIMAP_PAGED_MESSAGES)
+            messages = window(window_start, total)
         _request_id, request = (
             self.request_for_chat(chat['id']) if chat else (None, None))
         running = bool(request and request.get('kind') in ('chat', 'watch'))
@@ -171,13 +178,13 @@ class ChatTurnMixin:
             cache_key = (
                 self._chat_view_signature(chat), running,
                 len(self.queue.items(chat['id'])),
-                self._turn_cache_signature(messages),
+                self._turn_cache_signature(messages), window_start,
             )
             cached = cache.get(chat['id'])
             if cached is not None and cached[0] == cache_key:
                 turns = cached[1]
         if turns is None:
-            turns = self._turn_rows(messages, running)
+            turns = self._turn_rows(messages, running, base_index=window_start)
             if chat:
                 cache[chat['id']] = (cache_key, turns)
                 while len(cache) > 32:

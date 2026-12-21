@@ -122,6 +122,10 @@ def test_minimap_only_loads_the_newest_page_of_a_paged_transcript():
     assert calls == [("recent", 32)]
     assert len(messages._window) == 32
     assert len(page.turn_minimap.turns) == 16
+    # Window rows keep their transcript ordinals so activating a vertex jumps
+    # to the matching message rather than a position within the local page.
+    assert [turn['index'] for turn in page.turn_minimap.turns] == list(
+        range(48, 80, 2))
 
 
 def test_resetting_conversation_search_keeps_detached_chat_views():

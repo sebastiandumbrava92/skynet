@@ -57,6 +57,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   paired `accent_text` ink for contrast on every palette. Effects stay within the mark
   bounds, and motion follows **Settings → Animations** (including reduced
   subtle transients and static fallback when motion is off).
+- **Timeline tightened to four three-second stages:** the large **New
+  chat** hover animation now evolves QDL for 3s, GDL for 3s, and QGDL for 3s
+  (with the seven internal Energy tiers compressed into each three-second
+  effect), and holds the slideshow on the brain glyph until all three lensing
+  effects complete at 9s. The brain → accretion disk slideshow then runs as
+  Stage 4 from 9-12s while the full lensing stack remains active. Pointer
+  motion accelerates the active stage clock up to 1.35×, subtle motion mode
+  scales the stage durations proportionally, and leaving still reverses over a
+  fixed duration independent of hover time.
+- The **New chat** hover lensing animation now crossfades the brain-to-singularity
+  slideshow instead of snapping between frames, renders the warped glyph at up
+  to 768px with a 96×96 curvature map, fades in stronger theme-derived spectral
+  dispersion with lensing energy, and blends photon-ring highlights onto
+  existing lensed pixels (rotating interference arcs during QGDL). Gravitational
+  lensing is now a second-order wave effect: multiple lensing pockets condense
+  on wave-acceleration crests inside an elliptical glyph envelope, track crests
+  with spring inertia plus probability-current drift, and shear along the local
+  acceleration gradient instead of following the pointer. Pockets have varied
+  sizes, birth and stage flashes, and partial shear-aligned elliptical photon
+  arcs. QDL stages add crisp wavefront light crests and four-point orbital
+  injection glints; QGDL sharpens coherence boundaries, fades and fragments
+  pocket arcs into the interference bands, and finishes on a quantum finale:
+  counter-rotating lobe warp, standing-wave brightness/contrast fringes,
+  three breathing superposition ghost echoes (including a wider
+  counter-rotating outer echo), rotating interference corona arcs, slow
+  breathing/swirl pose, and denser flash- and hold-triggered quantum sparks.
+  The bloom receives a scaled pass of the same pocket, wavefront, and finale
+  lighting so it brightens locally. QGDL blur/smear composites only the active
+  glyph bbox, the spectral dispersion map is resized once per layer instead of
+  once per band, the Schrödinger smoke solve steps at 20 Hz, ring highlights
+  accumulate into one composited weight pass, and the soft bloom snaps to the
+  nearest slideshow frame to avoid per-tick glow-mask rebuilds.
+  Slideshow frames 1-19
+  are lightly Chaikin-smoothed, and a hover exit margin prevents flicker when
+  grazing the glyph edge. Leaving reverses every active lensing stage over a
+  fixed duration independent of hover time, with the active clock clamped at
+  the completed timeline. Later hover stages scale back gradient-heavy wave
+  terms to keep the coordinate map elastic instead of letting the Jacobian
+  stabilizer stiffen it; lens pockets drift more freely with the probability
+  current, QGDL coherence bands flow with the live wave field, and the finale
+  twist, fringes, ghost echoes, and breathing pose respond to the wave state
+  and pointer motion. A second strain-relief curve eases the remaining map
+  terms through QGDL so the Jacobian stabilizer stays near full response in the
+  final stage, while smooth low-frequency flux waves keep the final ring
+  undulating fluidly. QGDL decoherence is now driven by a two-component
+  incompressible Schrödinger flow (Schrödinger's Smoke): split-step FFT
+  evolution and a phase-rotation pressure projection maintain a divergence-free
+  velocity with spin vorticity, pointer/stage vortex kicks keep the smoke
+  rolling, and a subtle projected-velocity warp deforms the glyph along the
+  same flow field. A passively advected ink/smoke scalar seeded from vorticity
+  and injected by pointer/stage kicks forms wispy coherence structures;
+  QGDL blur also applies a flow-aligned directional smear along the fluid
+  velocity, and the glyph warp is stronger inside blurred regions. The
+  persistent near-pointer wave pulse was softened considerably: faint
+  outer-only crests, a map-pulse ease-in after leaving the pointer core, a
+  faded QDL ripple core, and fluid driver kicks orbiting farther from the
+  cursor. QGDL wave blur uses a downsampled fast path that preserves its look
+  at lower frame cost.
 
 ### Changed
 

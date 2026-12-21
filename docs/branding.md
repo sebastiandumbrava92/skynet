@@ -61,55 +61,117 @@ an agent works, a **Pulse Chorus** lights the brain:
   borders appear. The warp applies to both the sidebar mark and the large
   **New chat** mark; the small sidebar icon uses a pixel-aware gain so the
   distortion stays visible at 24px.
-- Hovering the large **New chat** mark (and only the glyph itself) adds a
-  pointer-driven **quantum spacetime warp** in
-  `skynet/ui/shared/widgets/quantum_warp.py`. A 64×64 split-step Fourier
-  solver evolves `i∂ψ/∂t = [−½∇² + V(x,y,t)]ψ`, where `V` is the harmonic
-  background trap plus an attractive Gaussian well that rides the pointer.
-  Smoothed `|ψ|²`, the Bohmian probability current, and the frame dragging of
-  the moving well twist and curve the glyph's coordinate map inside a
-  pointer-localized falloff, so the lens follows the cursor while the far side
-  of the mark stays coherent. The bloom is warped by the same map so no
-  unwarped halo is left behind. Hovering does not
-  suppress the Pulse Chorus or the acceleration / deceleration fisheye warp:
-  the activity animation, its glyph dimming, and both distortions remain
-  active together, with the fisheye applied after the pointer warp in display
-  space. Sustained dwell on the glyph climbs a three-tier **Orbital Resonance**
-  ladder (roughly 2.4s, 5.2s, and 8.5s of continuous hover): each tier injects
-  a normalized orbital-angular-momentum wavepacket around the pointer well with
-  alternating chirality/order and emits a signature wavefront, while the
-  smooth resonance level boosts density/curvature/shear structure and adds a
-  slowly orbiting, theme-tinted spectral dispersion coherence. Leaving the
-  glyph after reaching resonance emits one coherence-collapse wavefront before
-  relaxing.
-- Sustained dwell past the Orbital Resonance ladder extends the energy ramp
-  through three longer **Accretion** stages, starting at roughly 12.0s, 17.0s,
-  and 22.0s of continuous hover. Each stage ramps its level over about 2.4s
-  (subtle mode delays thresholds by 1.35× and lengthens the ramp slightly), so
-  the glyph emerges into a static, edge-on **accretion disk** by about 24.4s
-  (complete slightly later in subtle mode). The geometry follows the classic
-  lensed-disk silhouette (NASA/Gargantua-style): a thin luminous horizontal
-  band across the middle, a broad upper lensed arch, a smaller lower arch,
-  and an empty central cavity. The singularity is invisible: the cavity is
-  simply transparent background with no painted black hole shadow or photon
-  ring. No separate disk image or palette is swapped in during the accretion
-  phase: the base glyph is always the image being warped. Anchor geometry
-  lives in `skynet/ui/shared/widgets/accretion_disk.py`. There is no spin or
-  rotation animation. Pointer movement still drives roll, beaming, a local
-  vortex/hotspot and brightness flash. The quantum coordinate warp transitions
-  from its pointer field into a strong attraction field that pulls the glyph
-  pixels toward the disk's anchor outlines (band line plus radial contours
-  through the upper/lower arches), so the glyph visibly stretches and condenses
-  into the lensed form while keeping its own accent colors. On release the same
-  field runs backwards to reform the brain silhouette. The warp and spectral
-  dispersion apply to the glyph and its bloom. Leaving after any accretion
-  stage smoothly returns to the brain glyph over roughly 2.8s; only after it
-  has fully converged does the mark settle and stop its ticker.
-  Subtle motion mode delays the thresholds and scales the geometry down.
-  Releasing the glyph lets the wavepacket relax and returns to the stationary
-  ground state. The hover warp follows the app's motion policy (including
-  `subtle` and reduced-motion/off) and degrades to the normal mark when NumPy
-  is unavailable; OpenCV is used as an optional fast resampling backend.
+- Hovering the large **New chat** mark (and only the glyph itself) runs a
+  12-second, four-stage evolution in
+  `skynet/ui/shared/widgets/quantum_warp.py`: Stage 1 (0-3s) QDL, Stage 2
+  (3-6s) GDL, Stage 3 (6-9s) the Brain → Accretion Disk slideshow, and Stage 4
+  (9-12s and hold) QGDL accretion-disk smoke propagating via Schrödinger's wave
+  equation. Each lensing effect contains seven compressed internal **Energy**
+  tiers (the Energy is the artistic intensity of that lensing effect). Pointer
+  motion accelerates the active stage clock up to 1.35×, so moving over the
+  glyph reaches the later stages sooner while a still pointer keeps the full
+  12-second choreography. The slideshow in
+  `skynet/ui/shared/widgets/brain_morph_frames.py` holds the crisp brain
+  through QDL and GDL (the first 6 seconds, with no blur on the brain), then
+  Chaikin-smoothed traced silhouettes transition smoothly into the accretion
+  disk across Stage 3 (6-9s) using a liquid soft-threshold alpha blend (paired
+  with a subtle equatorial collapse pinch and half-frame bloom smoothing) and
+  rewind on leave. Once the accretion disk forms, Stage 4 ignites
+  Schrödinger-wave accretion smoke while keeping QDL and GDL active alongside
+  it. A small
+  exit margin around the glyph hit target prevents hover flicker on edge
+  grazes, and `EmptyChatMark` handles both mouse and Qt `HoverEnter`/`HoverMove`/`HoverLeave`
+  events. Gradient-heavy wave terms scale back in the QDL stages, and a
+  second strain-relief curve eases the remaining map terms through QGDL so the
+  shared Jacobian stabilizer stays near full response instead of contracting
+  the whole coordinate map and making later hover stages feel stiff. Smooth
+  low-frequency flux waves keep the final ring undulating fluidly. The lensing
+  buffers adapt up to 768px
+  and evaluate the curvature map at 96×96 so large HiDPI marks stay crisp
+  while keeping the 30 fps hover budget, with stronger themed prismatic
+  dispersion fading in with lensing energy and a photon-ring highlight
+  blended onto existing lensed pixels along the Einstein ring (splitting into
+  rotating interference arcs during QGDL):
+  - **Stage 1 / QDL 1-7 (seconds 0-3): Quantum Distortion Lensing.** A 64×64
+    split-step Fourier solver evolves `i∂ψ/∂t = [−½∇² + V(x,y,t)]ψ`, where `V`
+    is the harmonic background trap plus an attractive Gaussian well riding
+    the pointer. Smoothed `|ψ|²`, the Bohmian probability current, frame
+    dragging and a traveling wave-like ripple bend the glyph's coordinate map
+    inside a pointer-localized falloff. Each Energy stage injects an
+    alternating-chirality orbital wavepacket, emits a signature wavefront and
+    deepens the wave ripple; faint light crests mark outer outgoing wavefronts
+    (the near-pointer pulse core is suppressed) and a brief four-point glint
+    marks each orbital injection so the act reads on neutral as well as colored
+    themes. The bloom is warped by the same map so no unwarped halo is left
+    behind.
+  - **Stage 2 / GDL 1-7 (seconds 3-6): Gravitational Distortion Lensing.**
+    QDL stays at Energy 7 while two broad, stately orbital gravitational wells
+    condense on crests of wave acceleration (the temporal second derivative of
+    smoothed probability density blended with spatial curvature) with a wide
+    Schwarzschild core (`_GDL_POCKET_CORE = 0.145`). Paired with macro
+    quadrupole tidal shear across the silhouette and subtle Lense-Thirring
+    frame-dragging swirl, they bend entire brain lobes into sweeping
+    tangential Einstein arcs with luminous theme-derived caustic highlights and
+    heightened prismatic dispersion. During late Stage 2, the orbital wells
+    pre-seed `SchrodingerFluid` with pocket-rim micro-vapor so Stage 2
+    evaporates seamlessly into Stage 3.
+  - **Stage 3 / QGDL 1-7 (seconds 6-9): Quantum Gravity Distortion
+    Lensing.** QDL 7 and GDL 7 stay active while seven QGDL Energy stages add
+    spatially selective decoherence: traveling coherent/decoherent islands
+    blend crisp glyph regions with uneven, wave-like blur. The coherence field
+    is driven by a 64×64 two-component incompressible Schrödinger flow
+    (`skynet/ui/shared/widgets/schrodinger_fluid.py`, following Schrödinger's
+    Smoke): split-step linear Schrödinger evolution plus an FFT pressure
+    projection implemented as a spinor phase rotation keeps the Madelung
+    velocity divergence-free while preserving spin vorticity, and the spinor
+    density, vorticity magnitude, and advected smoke ink form the decoherence
+    field. Pointer and QGDL-stage kicks inject vortex pairs; the projected
+    fluid velocity also warps the glyph slightly so the blur bands roll and
+    stretch like smoke with finer interference detail and stronger flow
+    warping.
+    The near-pointer QDL wave pulse is heavily softened: the crest highlight
+    is faint and outer-radius only, map pulses ease in after their front
+    leaves the pointer core, the QDL ripple fades out right at the pointer,
+    and fluid driver kicks orbit farther from the cursor.
+    Higher stages shorten the wave pattern and carve localized silky vapor
+    ribbons (capped so the glowing brain folds stay legible) edged with
+    luminous quantum-gravity caustics, while pocket lenses fade into the
+    flowing decoherence field.
+    Without NumPy the QGDL mask falls back to the analytic interference field.
+    A passively advected smoke/ink scalar, seeded from vorticity and injected
+    by pointer and stage kicks, stratifies into wisps under the divergence-free
+    velocity; the blur itself gets a flow-aligned directional smear along the
+    local velocity and the glyph warp is strengthened inside blurred smoke
+    regions. The FFT smoke solve steps at 20 Hz while warp, smear, and paint
+    continue at the 30 Hz tick cadence, and QGDL blur composites only the
+    active glyph bbox so transparent buffer area costs nothing. During Stage 4
+    (9-12s), scattered GDL pockets smoothly crystallize out as the brain folds
+    condense into the crisp, unmistakable Gargantua accretion disk, while the
+    smokey QGDL blur transitions into outward-propagating quantum mechanical
+    probability-wave rings (with radial directional plumes and luminous
+    wavefront caustics) radiating across and past the disk rim. The dreamy
+    final hold adds
+    a quantum finale: a glowing incandescent inner photon ring and equatorial
+    core ridge, streaming relativistic plasma filaments, standing-wave
+    interference fringes, three delicate theme-split luminous corona echoes
+    (cool / incandescent / warm bands, reusing persistent offscreen buffers),
+    cursor-steered relativistic Doppler beaming and subtle pointer-tilt
+    parallax on the accretion ring, rotating interference corona arcs, a
+    singularity lock-in shimmer at 12 seconds, stronger theme-derived
+    prismatic dispersion, and gleaming white-hot four-point sparks along the
+    ring triggered by stage flashes, holds, and cursor wakes. Leaving the
+    glyph rewinds proportionally (from ~0.45s on a brief graze up to 1.65s from
+    a completed hold, clamped at the full timeline) and seamlessly resumes if
+    the pointer re-enters mid-rewind. Hovering does not suppress the Pulse Chorus or the acceleration /
+    deceleration fisheye warp: the activity animation, its glyph dimming, and
+    the lensing remain active together, with the fisheye applied after the
+    pointer lensing in display space. The bloom receives a scaled version of
+    the pocket and wavefront lighting so the halo brightens locally around
+    lensing pockets and wave crests. Subtle motion mode slows the stage clocks
+    and scales the geometry down. The hover warp follows the app's motion
+    policy (including `subtle` and reduced-motion/off) and degrades to the
+    normal mark when NumPy is unavailable; OpenCV is used as an optional fast
+    resampling/blur backend.
 - Clicking activates the mark's springy pulse with an activation cascade and
   star at the pointer's origin (snapped onto the nearest fold path); tooltip
   and accessible description announce Idle, Active, Done, or Error.

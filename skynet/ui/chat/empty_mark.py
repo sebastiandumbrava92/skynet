@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, Qt
+import math
+
+from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtWidgets import QSizePolicy
 
 from skynet.ui.shared.widgets.brain_mark import BrainMarkSurface
 from skynet.ui.shared.widgets.brain_morph_frames import (
     BRAIN_MORPH_FRAME_COUNT,
+    brain_morph_blend_pixmap,
     brain_morph_mask_pixmap,
 )
 from skynet.ui.shared.widgets.quantum_warp import (
@@ -24,31 +27,43 @@ EMPTY_CHAT_MARK_OPACITY = 1.0
 # so the crown and base activate as comfortably as the centre).
 _HOVER_RX = 1.02
 _HOVER_RY = 0.96
+# Slightly larger exit boundary avoids flicker when the pointer grazes the
+# glyph silhouette.
+_HOVER_EXIT_RX = 1.10
+_HOVER_EXIT_RY = 1.04
+_MASK_BLEND_STEPS = 16
 
 
 class EmptyChatMark(BrainMarkSurface):
     """Centered animated brand mark for a New chat with no messages.
 
-    Hovering the glyph drives an optional Schrödinger-based spacetime warp
-    (see :mod:`skynet.ui.shared.widgets.quantum_warp`): a pointer-following
-    attractive potential bends the glyph's coordinate map around the
-    probability density, its curvature, Bohmian current and outgoing
-    wavefront pulses, with spectral dispersion across colour channels.  Long
-    dwell climbs a five-tier Orbital Resonance ladder that injects
-    angular-momentum wavepackets around the pointer; the final tier opens
-    geometric pinch-offs in the glyph and emits a collapse wavefront on
-    release.  Energy II adds a smooth gravitational handoff with matching
-    five-scale pull, and Energy III adds the singularity lens and stronger
-    condensation into an edge-on lensed accretion disk form (band +
-    upper/lower arches around an invisible empty centre) using anchor outlines
-    from :mod:`skynet.ui.shared.widgets.accretion_disk`, completing the
-    unified warp at 30 seconds without any cutting.
-    There is no spin, no painted black hole, and no separate disk image or
-    palette swap: the base glyph is always the image being warped by the same
-    quantum coordinate pipeline. The glyph pixels themselves are pulled
-    smoothly into the lensed form and return to the brain on release before
-    the mark settles. The warp applies to glyph pixels and the existing bloom;
-    it adds no other geometry.
+    Hovering the glyph runs a 12-second, four-stage timeline while keeping the
+    brain crisp through QDL and GDL before morphing into the accretion disk
+    and igniting Schrödinger-wave accretion smoke.  Pointer motion accelerates
+    the stage clock up to 1.35x:
+
+    - Stage 1 (0-3s): QDL -- quantum distortion lensing with seven internal
+      Energy tiers, orbital wavepacket injection, Bohmian flow, wavefront
+      pulses and a traveling quantum ripple.
+    - Stage 2 (3-6s): GDL -- second-order pockets of gravitational lensing
+      that condense on wave-acceleration crests, drift with the probability
+      current, and bend the crisp brain into arcs, Einstein rings and
+      companion inverted images.
+    - Stage 3 (6-9s): Brain-to-accretion-disk slideshow morph -- the 21-frame
+      slideshow crossfades the brain into the accretion disk while QDL and
+      GDL remain active and crisp (no premature blur on the brain).
+    - Stage 4 (9-12s and hold): QGDL -- accretion disk smoke propagating via
+      Schrödinger's wave equation (incompressible Schrödinger's Smoke paired
+      with the live TDSE wave field) while QDL and GDL remain active alongside
+      the dreamy superposition finale (photon ring, interference fringes,
+      and rotating corona arcs).
+
+    The slideshow mask crossfades adjacent frames with Stage 3 progress and
+    plays backward on leave, while the QDL/GDL/QGDL lensing warp always acts
+    on the active slideshow frame. Leaving rewinds all active stages and the
+    slideshow smoothly back to the brain over a fixed duration. The warp
+    applies to glyph pixels and the existing bloom, with a small exit
+    hysteresis around the glyph hit target so edge grazes don't flicker.
     """
 
     _show_state_tooltip = False
@@ -79,6 +94,7 @@ class EmptyChatMark(BrainMarkSurface):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAccessibleName("Skynet")
+        self._quantum_hovered = False
         self._quantum = (
             QuantumHoverWarp(subtle=self._subtle())
             if QuantumHoverWarp.available else None
@@ -94,34 +110,135 @@ class EmptyChatMark(BrainMarkSurface):
         return self._quantum
 
     @property
-    def accretion_level(self):
-        """Return the current accretion-disk morph level (0..1)."""
+    def qdl_level(self):
+        """Return the current Quantum Distortion Lensing energy (0..1)."""
         if self._quantum is None or not self._motion_enabled():
             return 0.0
-        return self._quantum.accretion_level
+        return self._quantum.qdl_level
 
-    def _morph_progress(self):
-        """Return effective slideshow morph progress (0=brain, 1=accretion disk)."""
-        warp = self._active_quantum_warp()
-        if warp is None:
+    @property
+    def gdl_level(self):
+        """Return the current Gravitational Distortion Lensing energy."""
+        if self._quantum is None or not self._motion_enabled():
             return 0.0
-        return max(0.0, min(1.0, float(warp.accretion_level)))
+        return self._quantum.gdl_level
+
+    @property
+    def qgdl_level(self):
+        """Return the current Quantum Gravity Distortion Lensing energy."""
+        if self._quantum is None or not self._motion_enabled():
+            return 0.0
+        return self._quantum.qgdl_level
+
+    @property
+    def lensing_stage(self):
+        """Return total Energy stage count (0..21)."""
+        if self._quantum is None or not self._motion_enabled():
+            return 0
+        return self._quantum.lensing_stage
+
+    @property
+    def lensing_effect(self):
+        if self._quantum is None or not self._motion_enabled():
+            return "idle"
+        return self._quantum.lensing_effect
+
+    @property
+    def lensing_progress(self):
+        """Return continuous QDL/GDL/QGDL lensing progress in 0..1."""
+        if self._quantum is None or not self._motion_enabled():
+            return 0.0
+        return self._quantum.lensing_progress
+
+    def morph_progress(self):
+        """Return Stage 4 brain-to-accretion-disk slideshow progress (0..1)."""
+        if self._quantum is None or not self._motion_enabled():
+            return 0.0
+        return max(0.0, min(1.0, float(self._quantum.morph_progress)))
 
     def morph_frame_index(self):
-        """Return active brain-to-accretion-disk slideshow frame index."""
-        progress = self._morph_progress()
+        """Return active 21-frame brain-to-singularity slideshow frame."""
+        progress = self.morph_progress()
         if progress <= 0.001:
             return 0
         return round(progress * (BRAIN_MORPH_FRAME_COUNT - 1))
 
-    def _brain_mask(self, mark_size, render_dpr):
-        frame_idx = self.morph_frame_index()
-        if frame_idx <= 0:
-            return super()._brain_mask(mark_size, render_dpr)
-        return brain_morph_mask_pixmap(frame_idx, mark_size, render_dpr)
+    def _morph_frame_state(self, quantize=None):
+        """Return ``(frame_index, blend)`` for the continuous slideshow."""
+        progress = self.morph_progress()
+        if progress <= 0.001:
+            return 0, 0.0
+        position = progress * (BRAIN_MORPH_FRAME_COUNT - 1)
+        index = int(position)
+        if index >= BRAIN_MORPH_FRAME_COUNT - 1:
+            return BRAIN_MORPH_FRAME_COUNT - 1, 0.0
+        blend = position - index
+        if blend <= 0.001:
+            return index, 0.0
+        if quantize:
+            steps = max(1, int(quantize))
+            blend = max(1, min(steps - 1, round(blend * steps))) / float(steps)
+            if blend <= 0.001:
+                return index, 0.0
+            if blend >= 0.999:
+                return index + 1, 0.0
+        return index, blend
 
-    def _quantum_accretion_pre_morphed(self, dispersion_layer):
-        return dispersion_layer == "glyph" and self.morph_frame_index() > 0
+    def _mask_layers(self, mark_size, render_dpr):
+        return ((
+            self._brain_mask(mark_size, render_dpr), 1.0),)
+
+    def _brain_mask(self, mark_size, render_dpr):
+        progress = self.morph_progress()
+        if progress <= 0.001:
+            return super()._brain_mask(mark_size, render_dpr)
+        position = progress * (BRAIN_MORPH_FRAME_COUNT - 1)
+        index = int(position)
+        if index >= BRAIN_MORPH_FRAME_COUNT - 1:
+            return brain_morph_mask_pixmap(
+                BRAIN_MORPH_FRAME_COUNT - 1, mark_size, render_dpr)
+        blend = position - index
+        if blend <= 0.001:
+            if index <= 0:
+                return super()._brain_mask(mark_size, render_dpr)
+            return brain_morph_mask_pixmap(index, mark_size, render_dpr)
+        steps = _MASK_BLEND_STEPS
+        blend = max(1, min(steps - 1, round(blend * steps))) / float(steps)
+        if blend >= 0.999:
+            return brain_morph_mask_pixmap(
+                index + 1, mark_size, render_dpr)
+        return brain_morph_blend_pixmap(
+            index, index + 1, blend, mark_size, render_dpr)
+
+    def _glow_frame_state(self):
+        """Return ``(frame_index, half_step)`` for smooth Stage 4 bloom."""
+        index, blend = self._morph_frame_state()
+        if blend >= 0.75 and index < BRAIN_MORPH_FRAME_COUNT - 1:
+            return index + 1, 0
+        if blend >= 0.25 and index < BRAIN_MORPH_FRAME_COUNT - 1:
+            return index, 1
+        return index, 0
+
+    def _glow_frame_index(self):
+        """Return the nearest slideshow frame for the soft bloom source."""
+        index, blend = self._morph_frame_state()
+        if blend >= 0.5 and index < BRAIN_MORPH_FRAME_COUNT - 1:
+            index += 1
+        return index
+
+    def _glow_source_pixmap(self, size):
+        index, half_step = self._glow_frame_state()
+        if half_step and index < BRAIN_MORPH_FRAME_COUNT - 1:
+            return brain_morph_blend_pixmap(index, index + 1, 0.5, size, 1.0)
+        if index <= 0:
+            return super()._glow_source_pixmap(size)
+        return brain_morph_mask_pixmap(index, size, 1.0)
+
+    def _glow_variant_key(self):
+        # Half-frame quantization smooths Stage 4 bloom transitions across
+        # silhouette boundaries while keeping the glow mask cache bounded.
+        index, half_step = self._glow_frame_state()
+        return index if half_step == 0 else (index, half_step)
 
     def glyph_side(self):
         """Return the current on-screen glyph size, scaled to fit the canvas."""
@@ -144,6 +261,47 @@ class EmptyChatMark(BrainMarkSurface):
 
     def _mark_opacity(self):
         return EMPTY_CHAT_MARK_OPACITY
+
+    def _mark_pose(self, mark_px, anim_time, boop, done, error, enabled,
+                   subtle):
+        rotation, zoom, shake = super()._mark_pose(
+            mark_px, anim_time, boop, done, error, enabled, subtle)
+        if not enabled:
+            return rotation, zoom, shake
+        progress = self.morph_progress()
+        if progress <= 0.90:
+            return rotation, zoom, shake
+        hold = max(0.0, min(1.0, (progress - 0.90) / 0.10))
+        hold = hold * hold * (3.0 - 2.0 * hold)
+        if hold <= 0.0:
+            return rotation, zoom, shake
+        scale = 0.58 if subtle else 1.0
+        phase = anim_time * (0.90 if subtle else 1.0)
+        warp = self._quantum
+        flow_phase = 0.0
+        motion = 0.0
+        cursor_tilt = 0.0
+        if warp is not None:
+            flow_phase = (
+                float(warp.center_x) * 1.5
+                - float(warp.center_y) * 1.2
+                + float(warp.spin) * 0.45
+                + float(warp.motion_magnitude) * 0.4)
+            motion = min(1.0, float(warp.motion_magnitude))
+            cursor_tilt = max(
+                -2.2,
+                min(2.2, float(warp.center_x) * 2.4
+                    - float(warp.center_y) * 0.8))
+        rotation += hold * scale * (
+            1.35 * math.sin(phase * 0.55 + flow_phase)
+            + 0.28 * math.sin(phase * 0.31 + 1.3 - flow_phase * 0.6)
+            + 0.35 * motion * math.sin(phase * 1.3 + flow_phase * 0.6)
+            + cursor_tilt)
+        zoom *= 1.0 + hold * scale * (
+            0.014 * math.sin(phase * 0.8 + 0.7 + flow_phase * 0.8)
+            + 0.010 * math.sin(phase * 0.37 + 2.1 - flow_phase * 0.5)
+            + 0.008 * motion)
+        return rotation, zoom, shake
 
     def _hover_enabled(self):
         # Legacy hover affordances stay off; the large mark uses its own
@@ -197,6 +355,11 @@ class EmptyChatMark(BrainMarkSurface):
         nx = (pos.x() - self.width() * 0.5) / half
         ny = (pos.y() - self.height() * 0.5) / half
         inside = (nx / _HOVER_RX) ** 2 + (ny / _HOVER_RY) ** 2 <= 1.0
+        if not inside and self._quantum_hovered:
+            inside = (
+                (nx / _HOVER_EXIT_RX) ** 2 + (ny / _HOVER_EXIT_RY) ** 2
+                <= 1.0
+            )
         return nx * NORM_TO_WORLD, ny * NORM_TO_WORLD, inside
 
     def _update_quantum_pointer(self, pos):
@@ -206,9 +369,11 @@ class EmptyChatMark(BrainMarkSurface):
         if not self._motion_enabled():
             if was_animating:
                 self._quantum.reset()
+                self._quantum_hovered = False
                 self.update()
             return
         world_x, world_y, inside = self._pointer_state(pos)
+        self._quantum_hovered = inside
         self._quantum.set_pointer(world_x, world_y, inside)
         now_animating = self._quantum.should_animate
         if now_animating and not was_animating:
@@ -222,6 +387,7 @@ class EmptyChatMark(BrainMarkSurface):
         if self._quantum is None:
             return
         was_animating = self._quantum.should_animate
+        self._quantum_hovered = False
         if reset:
             self._quantum.reset()
             return
@@ -235,6 +401,19 @@ class EmptyChatMark(BrainMarkSurface):
         if callable(position):
             return QPointF(position())
         return QPointF(event.pos())
+
+    def event(self, event):
+        kind = event.type()
+        if kind in (QEvent.Type.HoverEnter, QEvent.Type.HoverMove):
+            try:
+                pos = self._event_position(event)
+            except (AttributeError, TypeError, ValueError):
+                pos = None
+            if pos is not None:
+                self._update_quantum_pointer(pos)
+        elif kind == QEvent.Type.HoverLeave:
+            self._clear_quantum_pointer()
+        return super().event(event)
 
     def enterEvent(self, event):
         self._update_quantum_pointer(self._event_position(event))

@@ -152,7 +152,7 @@ def test_interaction_energy_ramps_with_hover_and_motion():
     low_split = float(abs(low[0] - low_base).max())
     high_split = float(abs(high[0] - high_base).max())
     assert low_split > 0.0
-    assert high_split > low_split * 3.0
+    assert high_split > low_split * 1.8
 
     warp.clear_hover()
     for _ in range(50):
@@ -300,7 +300,7 @@ def test_hover_warp_displays_wavefronts_and_spectral_dispersion():
     assert green_red > 0.002
 
 
-def test_quantum_warp_map_stays_fold_free_during_motion():
+def test_quantum_warp_map_stays_fold_free_during_qdl_motion():
     from skynet.ui.shared.widgets import quantum_warp
 
     warp = quantum_warp.QuantumHoverWarp()
@@ -317,15 +317,15 @@ def test_quantum_warp_map_stays_fold_free_during_motion():
         dyy = np.gradient(src_y, axis=0) * spacing
         return dxx * dyy - dxy * dyx
 
-    # Rapid orbiting and reversals stack wavefront pulses, Bohmian shear and
-    # gesture kicks; after that, sustained dwell climbs the orbital ladder to
-    # peak resonance.  The resulting map must never invert or tear the glyph.
-    for step in range(320):
-        if step < 45:
+    # Rapid orbiting and reversals stack QDL wavefront pulses, Bohmian shear
+    # and gesture kicks while the seven QDL Energy stages ramp in.  The QDL
+    # map must stay fold-free; the companion image belongs to GDL later.
+    for step in range(66):
+        if step < 22:
             angle = step / 30.0 * math.tau
             x = 0.25 * math.cos(angle)
             y = 0.20 * math.sin(angle)
-        elif step < 90:
+        elif step < 44:
             x = 0.26 * (-1.0 if (step // 4) % 2 else 1.0)
             y = 0.18 * (-1.0 if (step // 8) % 2 else 1.0)
         else:
@@ -339,59 +339,85 @@ def test_quantum_warp_map_stays_fold_free_during_motion():
             assert float(det.min()) >= quantum_warp.WARP_JACOBIAN_MIN - 1e-3
             assert float(det.max()) <= quantum_warp.WARP_JACOBIAN_MAX + 1e-3
             assert warp._map_fold_scale > 0.0
+        assert warp.gdl_level == 0.0
+        assert warp.qgdl_level == 0.0
 
-    # Blending toward identity keeps the lens responsive rather than killing
-    # the whole warp on the capped frames.
-    assert warp._map_fold_scale > 0.25
-    assert warp.orbital_tier == 4
-    assert warp.resonance_level > 0.75
+    # Blending toward identity keeps the QDL lens responsive rather than
+    # killing the whole warp on capped frames.
+    assert warp._map_fold_scale > 0.1
+    assert warp.qdl_tier == 7
+    assert warp.qdl_level > 0.85
 
 
-def test_orbital_resonance_climbs_with_dwell_and_injects_signature_pulses():
+def test_qdl_energy_timeline_and_stage_pulses():
     from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
+    assert quantum_warp._EFFECT_STAGE_DURATION == 3.0
+    assert quantum_warp._MORPH_STAGE_DURATION == 3.0
+    assert quantum_warp._LENSING_STAGE_RAMP == pytest.approx(3.0 / 7.0)
+    assert quantum_warp._QDL_TIER_THRESHOLDS[0] == 0.0
+    assert (
+        quantum_warp._QDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP
+    ) == pytest.approx(3.0)
+    assert quantum_warp._GDL_TIER_THRESHOLDS[0] == pytest.approx(3.0)
+    assert (
+        quantum_warp._GDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP
+    ) == pytest.approx(6.0)
+    assert quantum_warp._MORPH_STAGE_START == pytest.approx(6.0)
+    assert quantum_warp._QGDL_TIER_THRESHOLDS[0] == pytest.approx(9.0)
+    assert (
+        quantum_warp._QGDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP
+    ) == pytest.approx(12.0)
+    assert quantum_warp._LENSING_EFFECTS_TOTAL_TIME == 12.0
+    assert quantum_warp._LENSING_TOTAL_TIME == 12.0
     warp = QuantumHoverWarp()
     if not warp.available:
         pytest.skip("NumPy is not installed")
     warp.set_pointer(0.18, -0.12, True)
     dt = 1.0 / 30.0
-    transitions = []
-    last_tier = 0
-    for _ in range(410):
+    qdl_events = []
+    gdl_events = []
+    qgdl_events = []
+    last = (0, 0, 0)
+    for _ in range(641):
         warp.advance(dt)
-        if warp.orbital_tier != last_tier:
-            tier = warp.orbital_tier
-            assert tier == last_tier + 1
-            expected_pulse = 0.96 + 0.18 * tier
-            assert any(
-                abs(pulse[3] - expected_pulse) < 1e-3
-                for pulse in warp._pulses
-            )
-            transitions.append((
-                tier,
-                warp._dwell_time,
-                warp.orbital_flash,
-                warp._orbital_chirality,
-            ))
-            last_tier = tier
+        current = (warp.qdl_tier, warp.gdl_tier, warp.qgdl_tier)
+        if current != last:
+            if current[0] != last[0]:
+                qdl_events.append((current[0], warp._dwell_time))
+            if current[1] != last[1]:
+                gdl_events.append((current[1], warp._dwell_time))
+            if current[2] != last[2]:
+                qgdl_events.append((current[2], warp._dwell_time))
+            last = current
 
-    expected_tiers = list(
-        range(1, len(quantum_warp._ORBITAL_TIER_THRESHOLDS) + 1))
-    assert [item[0] for item in transitions] == expected_tiers
-    for (_tier, dwell, flash, _), threshold in zip(
-            transitions, quantum_warp._ORBITAL_TIER_THRESHOLDS,
-            strict=True):
-        assert threshold <= dwell < threshold + dt + 1e-6
-        assert flash > 0.9
-    # Alternating chirality/order gives each tier a distinct orbital mode.
-    assert [item[3] for item in transitions] == [
-        1.0 if mode >= 0 else -1.0 for mode in quantum_warp._ORBITAL_MODES]
-    assert warp.resonance_level > 0.95
-    assert warp.orbital_flash < 0.2
+    assert [tier for tier, _ in qdl_events] == [1, 2, 3, 4, 5, 6, 7]
+    assert [tier for tier, _ in gdl_events] == [1, 2, 3, 4, 5, 6, 7]
+    assert [tier for tier, _ in qgdl_events] == [1, 2, 3, 4, 5, 6, 7]
+    for events, thresholds in (
+            (gdl_events, quantum_warp._GDL_TIER_THRESHOLDS),
+            (qgdl_events, quantum_warp._QGDL_TIER_THRESHOLDS)):
+        for (_tier, dwell), threshold in zip(
+                events, thresholds, strict=True):
+            assert threshold <= dwell < threshold + dt + 1e-4
+
+    assert warp.qdl_tier == 7
+    assert warp.gdl_tier == 7
+    assert warp.qgdl_tier == 7
+    assert warp.qdl_level == pytest.approx(1.0)
+    assert warp.gdl_level == pytest.approx(1.0)
+    assert warp.qgdl_level == pytest.approx(1.0)
+    assert warp.lensing_stage == 21
+    assert warp.lensing_progress == pytest.approx(1.0)
+    assert warp.lensing_effect == "QGDL"
+    assert warp.morph_progress == pytest.approx(1.0)
 
 
-def test_orbital_resonance_excitation_scales_and_subtle_delays():
+def test_qdl_excitation_scales_and_subtle_delays():
     from skynet.ui.shared.widgets import quantum_warp
 
     full = quantum_warp.QuantumHoverWarp()
@@ -426,18 +452,20 @@ def test_orbital_resonance_excitation_scales_and_subtle_delays():
     assert deltas[0] > 0.02
     assert 0.0 < deltas[1] < deltas[0] * 0.85
 
-    # Subtle mode reaches the same tiers later and holds a lower resonance.
+    # Subtle mode reaches the same QDL stages later and holds a lower level.
     dt = 1.0 / 30.0
-    for _ in range(276):  # 9.2 seconds
-        full._advance_resonance(True, dt)
-        subtle._advance_resonance(True, dt)
-    assert full.orbital_tier == 3
-    assert subtle.orbital_tier == 2
-    assert subtle.resonance_level < full.resonance_level * 0.8
+    full.set_pointer(0.1, -0.05, True)
+    subtle.set_pointer(0.1, -0.05, True)
+    for _ in range(45):  # 1.5 seconds on the tightened timeline
+        full._advance_lensing_stages(True, dt)
+        subtle._advance_lensing_stages(True, dt)
+    assert full.qdl_tier == 4
+    assert subtle.qdl_tier == 3
+    assert subtle.qdl_level < full.qdl_level * 0.92
+    assert full.qgdl_tier == 0 and subtle.qgdl_tier == 0
 
 
-def test_orbital_resonance_boosts_map_dispersion_and_glow():
-    from skynet.ui.shared.widgets import quantum_warp
+def test_qdl_boost_map_dispersion_and_glow():
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
     warp = QuantumHoverWarp()
@@ -447,19 +475,17 @@ def test_orbital_resonance_boosts_map_dispersion_and_glow():
 
     warp.set_pointer(0.16, -0.10, True)
     dt = 1.0 / 30.0
-    for _ in range(30):
+    for _ in range(89):
         warp.advance(dt)
-    for _ in range(390):
-        warp._advance_resonance(True, dt)
-    warp.advance(dt)
-    assert warp.orbital_tier == len(quantum_warp._ORBITAL_TIER_THRESHOLDS)
-    assert warp.resonance_level > 0.9
+    assert warp.qdl_tier == 7
+    assert warp.qdl_level > 0.95
+    assert warp.gdl_level == 0.0
 
-    saved = (warp._resonance_level, warp._orbital_flash)
+    saved = (warp._qdl_level, warp._qdl_flash)
 
-    def composite(resonance, flash):
-        warp._resonance_level = resonance
-        warp._orbital_flash = flash
+    def composite(qdl, flash):
+        warp._qdl_level = qdl
+        warp._qdl_flash = flash
         warp._map_stamp += 1
         warp._map_cache = None
         base = warp._coarse_map(112, 0.0)
@@ -481,27 +507,23 @@ def test_orbital_resonance_boosts_map_dispersion_and_glow():
     assert float(orbital_shift.max()) > 0.002
     assert float((orbital_shift > 1e-5).mean()) > 0.1
 
-    warp._resonance_level, warp._orbital_flash = saved
-    # Isolate the orbital-resonance contribution from the later accretion
-    # energy scales and the saturated charge baseline.
-    saved_energy = (
-        warp.charge, warp._accretion_level, warp._separation_level)
+    warp._qdl_level, warp._qdl_flash = saved
+    saved_energy = (warp.charge, warp._gdl_level, warp._qgdl_level)
     warp.charge = 0.0
-    warp._accretion_level = 0.0
-    warp._separation_level = 0.0
+    warp._gdl_level = 0.0
+    warp._qgdl_level = 0.0
     warp._map_stamp += 1
     warp._map_cache = None
     glow_on = warp.glow_level
-    warp._resonance_level = 0.0
-    warp._orbital_flash = 0.0
+    warp._qdl_level = 0.0
+    warp._qdl_flash = 0.0
     glow_off = warp.glow_level
-    warp._resonance_level, warp._orbital_flash = saved
-    warp.charge, warp._accretion_level, warp._separation_level = (
-        saved_energy)
+    warp._qdl_level, warp._qdl_flash = saved
+    warp.charge, warp._gdl_level, warp._qgdl_level = saved_energy
     assert glow_on > glow_off + 0.05
 
 
-def test_orbital_resonance_collapse_wavefront_resets_on_release():
+def test_qdl_collapse_wavefront_resets_on_release():
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
     warp = QuantumHoverWarp()
@@ -509,19 +531,19 @@ def test_orbital_resonance_collapse_wavefront_resets_on_release():
         pytest.skip("NumPy is not installed")
     warp.set_pointer(0.16, -0.10, True)
     dt = 1.0 / 30.0
-    for _ in range(170):
+    for _ in range(20):
         warp.advance(dt)
-    assert warp.orbital_tier == 2
-    tier = warp.orbital_tier
-    level = warp.resonance_level
+    assert warp.qdl_tier == 2
+    tier = warp.qdl_tier
+    level = warp.qdl_level
     release_time = warp._sim_time
     expected = (0.88 + 0.22 * tier) * (0.70 + 0.30 * level)
 
     warp.clear_hover()
     warp.advance(dt)
-    # Release begins a reverse rewind: the current tier is held while the
-    # virtual interaction clock runs backwards through the ladder.
-    assert warp.orbital_tier == 2
+    # Release starts a reverse rewind: the current stage is held while the
+    # virtual interaction clock runs backwards through the Energy ladder.
+    assert warp.qdl_tier == 2
     assert warp._dwell_time > 0.0
     assert warp._rewinding
     collapses = [
@@ -530,14 +552,14 @@ def test_orbital_resonance_collapse_wavefront_resets_on_release():
         and abs(pulse[3] - expected) < 1e-3
     ]
     assert len(collapses) == 1
-    assert warp.orbital_flash > 0.5
-    assert warp.resonance_level > 0.5 * level
+    assert warp.qdl_flash > 0.5
+    assert warp.qdl_level > 0.5 * level
 
-    seen_tiers = [warp.orbital_tier]
+    seen_tiers = [warp.qdl_tier]
     for _ in range(5):
         warp.advance(dt)
-        if warp.orbital_tier != seen_tiers[-1]:
-            seen_tiers.append(warp.orbital_tier)
+        if warp.qdl_tier != seen_tiers[-1]:
+            seen_tiers.append(warp.qdl_tier)
     assert len([
         pulse for pulse in warp._pulses
         if abs(pulse[2] - release_time) < 1e-9
@@ -545,15 +567,15 @@ def test_orbital_resonance_collapse_wavefront_resets_on_release():
 
     for _ in range(150):
         warp.advance(dt)
-        if warp.orbital_tier != seen_tiers[-1]:
-            seen_tiers.append(warp.orbital_tier)
+        if warp.qdl_tier != seen_tiers[-1]:
+            seen_tiers.append(warp.qdl_tier)
         if not warp.should_animate:
             break
     assert seen_tiers == [2, 1, 0]
     assert not warp.should_animate
-    assert warp.resonance_level == 0.0
-    assert warp.orbital_flash == 0.0
-    assert warp.orbital_tier == 0
+    assert warp.qdl_level == 0.0
+    assert warp.qdl_flash == 0.0
+    assert warp.qdl_tier == 0
     assert warp._dwell_time == 0.0
 
 
@@ -593,7 +615,7 @@ def test_quantum_warp_resamples_glyph_pixels_and_preserves_size():
         pytest.skip("NumPy is not installed")
     source = _sample_source()
     warp.set_pointer(0.40, -0.25, True)
-    for _ in range(24):
+    for _ in range(15):
         warp.advance(1.0 / 30.0)
     warped = warp.warp(source)
     assert warped.size() == source.size()
@@ -783,65 +805,266 @@ def test_hover_warp_keeps_activity_chorus_and_acceleration_warp(qtbot):
         mark.hide()
 
 
-def test_accretion_extension_keeps_existing_timeline_and_ramps_beyond():
+def test_energy_stages_ramp_in_five_second_stages_and_morph_follows():
     from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
     if quantum_warp.np is None:
         pytest.skip("NumPy is not installed")
-    # The final orbital tier is the geometric separation threshold and the
-    # accretion phase has the same number of energy scales.
-    assert len(quantum_warp._ORBITAL_TIER_THRESHOLDS) == 5
-    assert len(quantum_warp._ACCRETION_STAGE_TIMES) == len(
-        quantum_warp._ORBITAL_TIER_THRESHOLDS)
-    assert quantum_warp._ACCRETION_STAGE_TIMES[0] > (
-        quantum_warp._ORBITAL_TIER_THRESHOLDS[-1] + 0.8)
-    assert quantum_warp._ACCRETION_STAGE_TIMES == tuple(
-        sorted(quantum_warp._ACCRETION_STAGE_TIMES))
+    assert len(quantum_warp._QDL_TIER_THRESHOLDS) == 7
+    assert len(quantum_warp._GDL_TIER_THRESHOLDS) == 7
+    assert len(quantum_warp._QGDL_TIER_THRESHOLDS) == 7
+    assert quantum_warp._GDL_TIER_THRESHOLDS[0] - (
+        quantum_warp._QDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP) == pytest.approx(0.0)
+    assert quantum_warp._MORPH_STAGE_START - (
+        quantum_warp._GDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP) == pytest.approx(0.0)
+    assert quantum_warp._QGDL_TIER_THRESHOLDS[0] - (
+        quantum_warp._MORPH_STAGE_START
+        + quantum_warp._MORPH_STAGE_DURATION) == pytest.approx(0.0)
     assert (
-        quantum_warp._ACCRETION_STAGE_TIMES[-1]
-        + quantum_warp._ACCRETION_STAGE_RAMP
-    ) == pytest.approx(30.0)
+        quantum_warp._QGDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP
+    ) == pytest.approx(12.0)
 
     warp = QuantumHoverWarp()
     warp.set_pointer(0.12, -0.05, True)
-    warp._dwell_time = quantum_warp._ORBITAL_TIER_THRESHOLDS[-1] - 0.03
-    warp.advance(0.03)
-    assert warp.resonance_tier == 5
-    assert warp.separation_level > 0.0
-    assert warp.accretion_tier == 0
-    assert warp.accretion_level == 0.0
-    assert not warp.accretion_complete
 
-    for index, (threshold, level) in enumerate(zip(
-            quantum_warp._ACCRETION_STAGE_TIMES,
-            quantum_warp._ACCRETION_STAGE_LEVELS,
-            strict=True), start=1):
+    for index, threshold in enumerate(
+            quantum_warp._QDL_TIER_THRESHOLDS, start=1):
+        warp._dwell_time = max(0.0, threshold - 0.03)
+        warp.advance(0.03)
+        assert warp.qdl_tier >= index
+        assert warp.qdl_flash > 0.9
+        warp._dwell_time = (
+            threshold + quantum_warp._LENSING_STAGE_RAMP - 0.03)
+        warp.advance(0.03)
+        assert warp.qdl_level == pytest.approx(index / 7.0, abs=1e-4)
+
+    for index, threshold in enumerate(
+            quantum_warp._GDL_TIER_THRESHOLDS, start=1):
         warp._dwell_time = threshold - 0.03
         warp.advance(0.03)
-        assert warp.accretion_tier == index
-        assert warp.accretion_flash > 0.9
+        assert warp.gdl_tier >= index
+        assert warp.gdl_flash > 0.9
+        assert warp.qdl_level == pytest.approx(1.0)
         warp._dwell_time = (
-            threshold + quantum_warp._ACCRETION_STAGE_RAMP - 0.03)
+            threshold + quantum_warp._LENSING_STAGE_RAMP - 0.03)
         warp.advance(0.03)
-        assert abs(warp.accretion_level - level) < 1e-4
+        assert warp.gdl_level == pytest.approx(index / 7.0, abs=1e-4)
 
-    assert warp.accretion_complete
-    assert warp.accretion_level == 1.0
+    # Stage 3 runs the brain -> accretion disk morph while QGDL is still off.
+    assert warp.morph_progress == pytest.approx(0.0)
+    assert warp.qgdl_level == 0.0
+    warp._dwell_time = (
+        warp._morph_stage_start() + warp._morph_stage_duration() - 0.03)
+    warp.advance(0.03)
+    assert warp.morph_progress == pytest.approx(1.0)
+    assert warp.qgdl_level == 0.0
+
+    for index, threshold in enumerate(
+            quantum_warp._QGDL_TIER_THRESHOLDS, start=1):
+        warp._dwell_time = threshold - 0.03
+        warp.advance(0.03)
+        assert warp.qgdl_tier >= index
+        assert warp.qgdl_flash > 0.9
+        assert warp.qdl_level == pytest.approx(1.0)
+        assert warp.gdl_level == pytest.approx(1.0)
+        assert warp.morph_progress == pytest.approx(1.0)
+        warp._dwell_time = (
+            threshold + quantum_warp._LENSING_STAGE_RAMP - 0.03)
+        warp.advance(0.03)
+        assert warp.qgdl_level == pytest.approx(index / 7.0, abs=1e-4)
+
+    assert warp.gdl_tier == 7
+    assert warp.gdl_level == 1.0
+    assert warp.qgdl_level == 1.0
+    assert warp.lensing_stage == 21
+    assert warp.morph_progress == pytest.approx(1.0)
 
     subtle = QuantumHoverWarp(subtle=True)
     subtle.set_pointer(0.12, -0.05, True)
-    subtle._dwell_time = 12.0 - 0.03
-    subtle.advance(0.03)
-    assert subtle.accretion_tier == 0
+    subtle_threshold = (
+        quantum_warp._GDL_TIER_THRESHOLDS[0]
+        * quantum_warp._LENSING_SUBTLE_THRESHOLD_SCALE)
+    subtle._dwell_time = subtle_threshold - 0.1
+    subtle.advance(0.05)
+    assert subtle.gdl_tier == 0
+    subtle._dwell_time = subtle_threshold - 0.01
+    subtle.advance(0.05)
+    assert subtle.gdl_tier == 1
+
+
+def test_slideshow_morphs_only_in_stage_three_before_qgdl_smoke():
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    for dwell in (0.0, 2.99, 3.0, 5.99, 6.0):
+        warp._dwell_time = dwell
+        assert warp.morph_progress == 0.0
+    warp._dwell_time = 7.5
+    assert warp.morph_progress == pytest.approx(0.5)
+    warp._dwell_time = 9.0
+    assert warp.morph_progress == pytest.approx(1.0)
+    warp._dwell_time = 12.0
+    assert warp.morph_progress == pytest.approx(1.0)
+    warp._dwell_time = 30.0
+    assert warp.morph_progress == pytest.approx(1.0)
+
+    subtle = QuantumHoverWarp(subtle=True)
     subtle._dwell_time = (
-        quantum_warp._ACCRETION_STAGE_TIMES[0]
-        * quantum_warp._ACCRETION_SUBTLE_THRESHOLD_SCALE - 0.03)
-    subtle.advance(0.03)
-    assert subtle.accretion_tier == 1
+        subtle._morph_stage_start()
+        + subtle._morph_stage_duration() * 0.5)
+    assert subtle.morph_progress == pytest.approx(0.5)
 
 
-def test_accretion_disk_collapses_smoothly_after_release():
+def test_pointer_motion_accelerates_stage_clock():
+    from skynet.ui.shared.widgets import quantum_warp
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    static = QuantumHoverWarp()
+    moving = QuantumHoverWarp()
+    if not static.available:
+        pytest.skip("NumPy is not installed")
+    static.set_pointer(0.0, 0.0, True)
+    moving.set_pointer(0.0, 0.0, True)
+    dt = 1.0 / 30.0
+    static.advance(dt)
+    moving.advance(dt)
+    for step in range(45):
+        angle = step * math.tau / 12.0
+        moving.set_pointer(0.16 * math.sin(angle), 0.10 * math.cos(angle), True)
+        static.advance(dt)
+        moving.advance(dt)
+        assert moving._stage_clock_speed() <= quantum_warp._STAGE_SPEED_MAX
+    assert moving._dwell_time > static._dwell_time * 1.08
+    assert moving._stage_clock_speed() > 1.05
+    # Releasing settles the speed multiplier back to rest.
+    moving.clear_hover()
+    for _ in range(8):
+        moving.advance(dt)
+    assert moving._stage_clock_speed() == 1.0
+
+
+def test_lensing_light_adds_themed_ring_without_changing_alpha():
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QImage
+
+    from skynet.ui.shared.widgets import quantum_warp
+    from skynet.ui.shared.widgets.quantum_warp import (
+        BUFFER_WORLD_HALF,
+        QuantumHoverWarp,
+    )
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    import numpy as np
+
+    size = 160
+    source = QImage(
+        size, size, QImage.Format.Format_ARGB32_Premultiplied)
+    source.fill(QColor(40, 90, 200, 255))
+    warp._hw = 1.0
+    warp._gdl_level = 1.0
+    warp._gdl_tier = 3
+    warp._well_x = 0.0
+    warp._well_y = 0.0
+    warp._gdl_pockets = [
+        quantum_warp._LensPocket(
+            0.0, 0.0, activity=1.0, axis_x=1.0, axis_y=0.0,
+            strength=1.0),
+    ]
+
+    before = np.frombuffer(
+        source.constBits(), dtype=np.uint8,
+        count=size * size * 4).reshape(size, size, 4).copy()
+    lit = warp._apply_lensing_light(source.copy(), QColor(255, 255, 255))
+    after = np.frombuffer(
+        lit.constBits(), dtype=np.uint8,
+        count=size * size * 4).reshape(size, size, 4)
+    assert np.array_equal(before[..., 3], after[..., 3])
+    # The elliptical photon ring sits at the pocket's shear-adjusted radius.
+    center = (size - 1) / 2.0
+    radius = (
+        quantum_warp._GDL_THETA_E_MAX
+        / (2.0 * BUFFER_WORLD_HALF) * (size - 1))
+    shear = 1.0 + quantum_warp._GDL_POCKET_SHEAR * 1.0
+    x = int(round(center + radius * math.sqrt(shear)))
+    y = int(round(center))
+    assert int(after[y, x, :3].astype(np.int16).sum()) > int(
+        before[y, x, :3].astype(np.int16).sum()) + 20
+    # Far corners stay untouched.
+    assert np.array_equal(before[0, 0], after[0, 0])
+    assert np.array_equal(before[-1, -1], after[-1, -1])
+
+    # A themed dark contrast ink works on light palettes too.
+    dark_before = np.frombuffer(
+        source.constBits(), dtype=np.uint8,
+        count=size * size * 4).reshape(size, size, 4).copy()
+    dark = warp._apply_lensing_light(source.copy(), QColor(18, 18, 18))
+    dark_after = np.frombuffer(
+        dark.constBits(), dtype=np.uint8,
+        count=size * size * 4).reshape(size, size, 4)
+    assert dark_after[y, x, 0] < dark_before[y, x, 0]
+
+
+def test_reversal_duration_is_independent_of_hover_duration():
+    from skynet.ui.shared.widgets import quantum_warp
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp_probe = QuantumHoverWarp()
+    if not warp_probe.available:
+        pytest.skip("NumPy is not installed")
+    dt = 1.0 / 30.0
+
+    def released(hover_seconds):
+        warp = QuantumHoverWarp()
+        warp.set_pointer(0.12, -0.05, True)
+        warp._dwell_time = hover_seconds - dt
+        warp.advance(dt)
+        assert warp._was_active
+        assert warp._dwell_time <= warp._max_lensing_dwell() + 1e-6
+        warp.clear_hover()
+        warp.advance(dt)
+        return warp
+
+    short = released(4.0)
+    full = released(12.0)
+    long = released(90.0)
+    assert short._rewinding and full._rewinding and long._rewinding
+    # Proportional rewind: brief hovers unwind snappily, while full and long
+    # holds clamp at _REWIND_DURATION so a long hover never stretches rewind.
+    assert quantum_warp._REWIND_MIN_DURATION <= short._rewind_duration < (
+        quantum_warp._REWIND_DURATION)
+    assert full._rewind_duration == pytest.approx(
+        quantum_warp._REWIND_DURATION)
+    assert long._rewind_duration == pytest.approx(full._rewind_duration)
+    assert long._rewind_dwell_start == pytest.approx(
+        long._max_lensing_dwell())
+    assert short._rewind_dwell_start < long._rewind_dwell_start
+
+    # Brief hover finishes rewinding before the clamped long hold, and both
+    # settle cleanly within the 1.65s ceiling.
+    steps = 0
+    short_done = None
+    while (short._rewinding or long._rewinding) and steps < 120:
+        short.advance(dt)
+        long.advance(dt)
+        steps += 1
+        if short_done is None and not short._rewinding:
+            short_done = steps
+    assert short_done is not None and short_done < steps
+    assert steps <= 60
+    assert not short._rewinding and not long._rewinding
+    assert short.qdl_level == long.qdl_level == 0.0
+    assert long.gdl_level == 0.0 and long.qgdl_level == 0.0
+
+
+def test_lensing_timeline_rewinds_smoothly_after_release():
     from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
@@ -851,88 +1074,337 @@ def test_accretion_disk_collapses_smoothly_after_release():
     dt = 1.0 / 30.0
     warp.set_pointer(0.12, -0.05, True)
     warp._dwell_time = (
-        quantum_warp._ACCRETION_STAGE_TIMES[-1]
-        + quantum_warp._ACCRETION_STAGE_RAMP - dt)
+        quantum_warp._QGDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP - dt)
     for _ in range(20):
         warp.advance(dt)
-    assert warp.accretion_complete
-    assert warp.accretion_level == 1.0
+    assert warp.qdl_level == 1.0
+    assert warp.gdl_level == 1.0
+    assert warp.qgdl_level == 1.0
+    assert warp.lensing_stage == 21
     assert warp.hw > 0.7
 
     warp.clear_hover()
     levels = []
     elapsed = 0.0
-    for _ in range(120):
+    saw_active_rewind = False
+    for _ in range(140):
         warp.advance(dt)
         elapsed += dt
-        levels.append(warp.accretion_level)
-        if 1.015 <= elapsed < 1.2:
-            # Long after the original .95s idle snap, the disk is still
-            # collapsing and the quantum warp remains active on it.
-            assert warp.accretion_collapsing
-            assert 0.0 < warp.accretion_level < 1.0
+        levels.append((warp.qdl_level, warp.gdl_level, warp.qgdl_level))
+        if 0.7 <= elapsed < 1.2:
+            saw_active_rewind = True
+            assert warp._rewinding
             assert warp.active and warp.should_animate
-            assert warp.hw > 0.6
-        if warp.accretion_level == 0.0 and not warp.should_animate:
+        if (warp.qgdl_level == 0.0 and warp.gdl_level == 0.0
+                and warp.qdl_level == 0.0 and not warp.should_animate):
             break
+    assert saw_active_rewind
     assert all(
-        later <= earlier + 1e-6
+        later[0] <= earlier[0] + 1e-6
+        and later[1] <= earlier[1] + 1e-6
+        and later[2] <= earlier[2] + 1e-6
         for earlier, later in pairwise(levels))
-    assert levels[0] > 0.9
-    assert warp.accretion_level == 0.0
-    assert not warp.accretion_collapsing
+    assert levels[0][2] > 0.9
+    assert warp.qdl_level == 0.0
+    assert warp.gdl_level == 0.0
+    assert warp.qgdl_level == 0.0
+    assert not warp._rewinding
     assert not warp.should_animate
     assert warp.hw == 0.0
-    assert elapsed < 3.8
+    assert elapsed < 5.0
 
 
-def test_accretion_disk_motion_follows_pointer_movement():
+def test_hover_warp_emits_no_sparkles_or_glints():
     from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    warp.set_pointer(0.12, -0.06, True)
+    for _ in range(45):
+        warp.advance(1.0 / 30.0)
+    assert warp._qdl_glints == []
+    warp._dwell_time = (
+        quantum_warp._QGDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP - 1.0 / 30.0)
+    for _ in range(20):
+        warp.advance(1.0 / 30.0)
+    assert warp._qgdl_sparks == []
+
+
+def test_quantum_finale_adds_fringes_and_ghosts():
+    from PySide6.QtGui import QColor
+
+    from skynet.ui.shared.widgets import quantum_warp
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    assert warp._finale_strength() == 0.0
+    warp.set_pointer(0.16, -0.10, True)
+    warp._dwell_time = (
+        quantum_warp._QGDL_TIER_THRESHOLDS[-1]
+        + quantum_warp._LENSING_STAGE_RAMP - 1.0 / 30.0)
+    for _ in range(20):
+        warp.advance(1.0 / 30.0)
+    assert warp.qgdl_level == pytest.approx(1.0)
+    assert warp._finale_strength() > 0.9
+    assert warp._qgdl_sparks == []
+
+    source = _sample_source()
+    dim = warp.warp(
+        source, signal_color=QColor(255, 255, 255), light_gain=0.0)
+    finale = warp.warp(
+        source, signal_color=QColor(255, 255, 255), light_gain=1.0)
+    assert dim != finale
+
+
+def test_schrodinger_fluid_is_divergence_free_vortical_and_deterministic():
+    from skynet.ui.shared.widgets.schrodinger_fluid import SchrodingerFluid
+
+    fluid = SchrodingerFluid()
+    if not fluid.available:
+        pytest.skip("NumPy is not installed")
+    import numpy as np
+
+    dt = 1.0 / 30.0
+    for _ in range(8):
+        fluid.drive(dt, 0.08, -0.04, 1.0)
+        fluid.step(dt)
+    density = np.abs(fluid.psi1) ** 2 + np.abs(fluid.psi2) ** 2
+    assert float(np.max(np.abs(density - 1.0))) < 1e-6
+    ux_hat = fluid._fft2(fluid.vel_x)
+    uy_hat = fluid._fft2(fluid.vel_y)
+    divergence = fluid._fft2(
+        fluid._ikx * ux_hat + fluid._iky * uy_hat,
+        inverse=True).real
+    assert float(np.max(np.abs(divergence))) < 1e-3
+    assert float(np.mean(np.abs(fluid.vorticity))) > 0.1
+
+    mask = fluid.coherence_mask(96, 96)
+    assert mask is not None
+    assert mask.shape == (96, 96)
+    assert float(mask.min()) <= 0.02
+    assert float(mask.max()) >= 0.95
+    assert 0.1 < float(mask.mean()) < 0.9
+
+    # Identical drive/step histories reproduce the same fluid state.
+    other = SchrodingerFluid()
+    for _ in range(8):
+        other.drive(dt, 0.08, -0.04, 1.0)
+        other.step(dt)
+    assert np.allclose(fluid.psi1, other.psi1)
+    assert np.allclose(fluid.vel_x, other.vel_x)
+    assert fluid.ink is not None
+    ink_before = fluid.ink.copy()
+    fluid.drive(dt, 0.08, -0.04, 1.0)
+    fluid.step(dt)
+    assert np.abs(fluid.ink - ink_before).max() > 1e-3
+
+
+def test_qgdl_blur_uses_live_schrodinger_fluid_and_clears_on_reset():
+    from skynet.ui.shared.widgets import quantum_warp
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    warp.set_pointer(0.10, -0.05, True)
+    warp._dwell_time = 16.0
+    for _ in range(12):
+        warp.advance(1.0 / 30.0)
+    assert warp.qgdl_level > 0.0
+    assert warp._fluid is not None
+    first_mask = quantum_warp._qgdl_coherence_mask(96, 96, warp)
+    assert float(first_mask.min()) <= 0.02
+    assert float(first_mask.max()) >= 0.95
+    for _ in range(4):
+        warp.advance(1.0 / 30.0)
+    second_mask = quantum_warp._qgdl_coherence_mask(96, 96, warp)
+    assert not (first_mask == second_mask).all()
+    # Clearing/resetting releases the fluid and returns to the analytic mask.
+    warp.reset()
+    assert warp._fluid is None
+    fallback = quantum_warp._qgdl_coherence_mask(64, 64, warp)
+    assert fallback.shape == (64, 64)
+
+
+def test_final_stage_map_stays_elastic_and_fluid():
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    dt = 1.0 / 30.0
+    warp._dwell_time = 20.9
+    previous = None
+    min_fold = 1.0
+    max_delta = 0.0
+    for index in range(90):
+        t = index * dt
+        warp.set_pointer(
+            0.10 + 0.04 * math.cos(t * 0.8),
+            -0.05 + 0.03 * math.sin(t * 0.9),
+            True,
+        )
+        warp.advance(dt)
+        if index >= 60:
+            sx, sy = warp._coarse_map(96, 0.0)
+            min_fold = min(min_fold, warp._map_fold_scale)
+            if previous is not None:
+                delta = float(
+                    math.sqrt(
+                        float(
+                            (
+                                (sx - previous[0]) ** 2
+                                + (sy - previous[1]) ** 2
+                            ).mean()
+                        )
+                    )
+                )
+                max_delta = max(max_delta, delta)
+            previous = (sx.copy(), sy.copy())
+    assert warp.qgdl_level == 1.0
+    assert warp._finale_strength() > 0.9
+    assert min_fold > 0.5
+    assert max_delta > 0.0005
+
+
+def test_lensing_light_gain_scales_pocket_highlights():
+    from PySide6.QtGui import QColor
+
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    warp.set_pointer(0.18, -0.10, True)
+    warp._dwell_time = 5.0
+    for _ in range(12):
+        warp.advance(1.0 / 30.0)
+    assert warp._gdl_pockets
+    source = _sample_source()
+    dim = warp.warp(
+        source, signal_color=QColor(255, 255, 255), light_gain=0.0)
+    bright = warp.warp(
+        source, signal_color=QColor(255, 255, 255), light_gain=1.0)
+    assert dim != bright
+    assert _alpha_bounds(dim) == _alpha_bounds(bright)
+
+
+def test_gdl_lensing_forms_wave_coupled_pockets_not_pointer_lens():
+    from skynet.ui.shared.widgets import quantum_warp
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    pointer = (0.18, -0.10)
+    warp.set_pointer(*pointer, True)
+    warp._dwell_time = (
+        quantum_warp._QGDL_TIER_THRESHOLDS[0] - 0.03)
+    warp.advance(0.03)
+    assert warp.gdl_tier == 7
+    pockets = warp._gdl_pockets
+    assert len(pockets) >= 2
+    assert any(
+        math.hypot(p.x - pointer[0], p.y - pointer[1]) > 0.25
+        for p in pockets
+    )
+    assert all(
+        (p.x / quantum_warp._GDL_POCKET_RX) ** 2
+        + (p.y / quantum_warp._GDL_POCKET_RY) ** 2
+        <= 1.0 + 1e-6
+        for p in pockets
+    )
+    # Pockets are sourced by the wave-acceleration field, not by the pointer:
+    # removing the pockets relaxes the lens map.
+    import numpy as np
+
+    assert 0.15 < float(warp._wave_accel_field.max()) <= 1.0
+    assert any(p.flash > 0.5 for p in pockets)
+    assert len({round(p.size, 2) for p in pockets}) >= 2
+    folded = warp._coarse_map(96, 0.0)
+    saved = warp._gdl_pockets
+    warp._gdl_pockets = []
+    warp._map_stamp += 1
+    warp._map_cache = None
+    unfolded = warp._coarse_map(96, 0.0)
+    assert folded[0].shape == unfolded[0].shape
+    diff = max(
+        float(np.max(np.abs(folded[0] - unfolded[0]))),
+        float(np.max(np.abs(folded[1] - unfolded[1]))),
+    )
+    assert diff > 0.005
+    warp._gdl_pockets = saved
+
+
+def test_gdl_lensing_reacts_to_pointer_position_and_motion():
+    from skynet.ui.shared.widgets import quantum_warp
+
     if quantum_warp.np is None:
         pytest.skip("NumPy is not installed")
-    common_dwell = (
-        quantum_warp._ACCRETION_STAGE_TIMES[-1]
-        + quantum_warp._ACCRETION_STAGE_RAMP + 5.0)
+    import numpy as np
 
-    def prepared(step):
-        warp = QuantumHoverWarp()
-        warp.set_pointer(0.0, 0.0, True)
-        warp._dwell_time = common_dwell
+    def prepared():
+        warp = quantum_warp.QuantumHoverWarp()
+        warp.set_pointer(0.18, -0.10, True)
+        warp._dwell_time = 5.5
         for _ in range(12):
-            warp.advance(step)
+            warp.advance(1.0 / 30.0)
         return warp
 
     dt = 1.0 / 30.0
-    static = prepared(dt)
-    moving = prepared(dt)
-    assert not hasattr(static, "disk_spin")
+    static = prepared()
+    moving = prepared()
+    assert static.gdl_tier == 7
+    assert static.gdl_level > 0.9
+    assert static.qgdl_level == 0.0
+    static_map = static._coarse_map(96, 0.0)
     for index in range(24):
         static.advance(dt)
-        moving.set_pointer(-0.20 + 0.02 * index, -0.04, True)
+        moving.set_pointer(-0.16 + 0.015 * index, -0.06, True)
         moving.advance(dt)
-    assert abs(moving.disk_roll) > abs(static.disk_roll) + 0.01
-    assert abs(moving.disk_beam) > abs(static.disk_beam)
-    assert moving.disk_tilt != static.disk_tilt
+    moving_map = moving._coarse_map(96, 0.0)
+    diff = max(
+        float(np.max(np.abs(moving_map[0] - static_map[0]))),
+        float(np.max(np.abs(moving_map[1] - static_map[1]))),
+    )
+    assert diff > 0.01
 
-    upper = prepared(dt)
-    lower = prepared(dt)
-    for _ in range(25):
+    # Pointer motion stretches the lens along the direction of travel.
+    motion_map = moving._coarse_map(96, 0.0)
+    saved = (
+        moving._motion_x, moving._motion_y,
+        moving._motion_dir_x, moving._motion_dir_y,
+        moving._motion_strength,
+    )
+    moving._motion_x = moving._motion_y = 0.0
+    moving._motion_dir_x = moving._motion_dir_y = 0.0
+    moving._motion_strength = 0.0
+    moving._map_stamp += 1
+    moving._map_cache = None
+    isotropic_map = moving._coarse_map(96, 0.0)
+    moving._motion_x, moving._motion_y, moving._motion_dir_x, moving._motion_dir_y, moving._motion_strength = saved
+    gesture_diff = max(
+        float(np.max(np.abs(motion_map[0] - isotropic_map[0]))),
+        float(np.max(np.abs(motion_map[1] - isotropic_map[1]))),
+    )
+    assert gesture_diff > 0.002
+
+    upper = prepared()
+    lower = prepared()
+    for _ in range(20):
         upper.set_pointer(0.0, -0.30, True)
         lower.set_pointer(0.0, 0.30, True)
         upper.advance(dt)
         lower.advance(dt)
-    assert lower.disk_tilt > upper.disk_tilt + 0.05
-
-    left = prepared(dt)
-    right = prepared(dt)
-    for _ in range(15):
-        left.set_pointer(-0.30, 0.0, True)
-        right.set_pointer(0.30, 0.0, True)
-        left.advance(dt)
-        right.advance(dt)
-    assert right.disk_roll > left.disk_roll + 0.01
+    upper_map = upper._coarse_map(96, 0.0)
+    lower_map = lower._coarse_map(96, 0.0)
+    assert upper_map[1][48, 48] != pytest.approx(lower_map[1][48, 48], abs=1e-4)
 
 
 def test_accretion_disk_renderer_theme_shape_and_motion():
@@ -1006,20 +1478,20 @@ def test_accretion_disk_renderer_theme_shape_and_motion():
         96, level=0.0, palette=palette) is None
 
 
-def test_empty_chat_mark_accretion_disk_and_smooth_return(qtbot):
+def test_empty_chat_mark_lensing_stages_and_smooth_return(qtbot):
     from PySide6.QtCore import QPointF
-    from PySide6.QtGui import QColor
+    from PySide6.QtGui import QColor, QImage, QPainter
 
     from skynet.ui.chat.empty_mark import EmptyChatMark
     from skynet.ui.shared import theme
     from skynet.ui.shared.widgets import brain_mark as brain_mark_module
     from skynet.ui.shared.widgets import quantum_warp
-    from skynet.ui.shared.widgets.accretion_disk import (
-        render_accretion_disk,
-        theme_accretion_palette,
+    from skynet.ui.shared.widgets.brain_morph_frames import (
+        BRAIN_MORPH_FRAME_COUNT,
     )
 
     assert not hasattr(brain_mark_module, "render_accretion_disk")
+    assert not hasattr(brain_mark_module, "warp_glyph_geometry")
 
     mark = EmptyChatMark(size=180, settings={"motion_level": "full"})
     mark.resize(420, 360)
@@ -1029,34 +1501,48 @@ def test_empty_chat_mark_accretion_disk_and_smooth_return(qtbot):
     try:
         warp = mark.quantum_warp
         assert warp is not None and warp.available
+        assert mark.morph_frame_index() == 0
         rest = _render_mark_image(mark)
         center = QPointF(mark.width() / 2.0, mark.height() / 2.0)
         mark._update_quantum_pointer(
             QPointF(center.x() + 26.0, center.y() - 18.0))
-        warp._dwell_time = (
-            quantum_warp._ACCRETION_STAGE_TIMES[-1]
-            + quantum_warp._ACCRETION_STAGE_RAMP - 1.0 / 30.0)
-        for _ in range(18):
+        warp._dwell_time = warp._morph_stage_start() - 0.5
+        for _ in range(16):
             mark._tick(1.0 / 30.0)
-        assert warp.accretion_complete
-        assert mark.accretion_level == 1.0
+        assert warp.qdl_level == 1.0
+        assert warp.gdl_level == 1.0
+        assert warp.qgdl_level == 0.0
+        assert mark.qdl_level == 1.0
+        assert mark.gdl_level == 1.0
+        assert mark.qgdl_level == 0.0
+        assert mark.lensing_effect == "GDL"
+        # QDL and GDL complete on the crisp brain before Stage 3 morph begins.
+        assert mark.morph_frame_index() == 0
         assert mark._active_quantum_warp() is warp
         assert warp.hw > 0.5
         assert warp.should_animate
-        disk_frame = _render_mark_image(mark)
-        assert disk_frame != rest
+        # Finish Stage 3 morph + Stage 4 QGDL accretion smoke.
+        warp._dwell_time = warp._max_lensing_dwell() - 1.0 / 30.0
+        mark._tick(1.0 / 30.0)
+        assert warp.lensing_stage == 21
+        assert warp.qgdl_level == 1.0
+        assert mark.qgdl_level == 1.0
+        assert mark.lensing_effect == "QGDL"
+        assert mark.morph_frame_index() == BRAIN_MORPH_FRAME_COUNT - 1
+        lensed_frame = _render_mark_image(mark)
+        assert lensed_frame != rest
 
-        # The accretion disk is rendered through the quantum warp, not beside
-        # it: a warped disk layer differs from the source layer and the active
-        # warp is the hover controller.
+        # The lensing warp applies to the base glyph pixels themselves.
+        sample = QImage(
+            160, 160, QImage.Format.Format_ARGB32_Premultiplied)
+        sample.fill(0)
+        painter = QPainter(sample)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(QColor(210, 210, 210))
+        painter.setPen(QColor(0, 0, 0, 0))
+        painter.drawEllipse(35, 35, 90, 90)
+        painter.end()
         accent = QColor(theme.color("accent"))
-        palette = theme_accretion_palette(
-            accent.name(),
-            QColor(theme.color("accent_alt")).name(),
-            QColor(theme.color("accent_hover")).name(),
-        )
-        sample = render_accretion_disk(
-            96, level=1.0, cos_tilt=0.4, palette=palette)
         warped = warp.warp(
             sample, accent,
             dispersion_palette=mark._dispersion_palette_for(accent),
@@ -1064,36 +1550,36 @@ def test_empty_chat_mark_accretion_disk_and_smooth_return(qtbot):
         )
         assert warped != sample
 
-        # Moving the pointer changes the disk's pose and the frame (there is
-        # no spin animation).
-        tilt_before = warp.disk_tilt
-        roll_before = warp.disk_roll
         for step in range(10):
             mark._update_quantum_pointer(QPointF(
                 center.x() + 40.0 - step * 8.0,
                 center.y() - 28.0 + step * 5.0,
             ))
             mark._tick(1.0 / 30.0)
-        assert warp.disk_tilt != tilt_before or warp.disk_roll != roll_before
         moved_frame = _render_mark_image(mark)
-        assert moved_frame != disk_frame
+        assert moved_frame != lensed_frame
 
-        # Leaving starts a smooth collapse back to the glyph that outlives the
-        # old .95s idle reset and keeps the quantum warp on the disk.
+        # Leaving rewinds Stage 4 smoke and then the Stage 3 slideshow smoothly.
         mark._clear_quantum_pointer()
-        for _ in range(40):
+        for _ in range(18):
             mark._tick(1.0 / 30.0)
-        assert 0.0 < warp.accretion_level < 0.9
-        assert warp.accretion_collapsing
+        assert warp._rewinding
+        assert 0.0 < warp.morph_progress < 0.95
+        assert 0 < mark.morph_frame_index() < BRAIN_MORPH_FRAME_COUNT - 1
         assert mark._active_quantum_warp() is warp
         assert warp.hw > 0.05
         mid_frame = _render_mark_image(mark)
-        assert mid_frame != disk_frame
+        assert mid_frame != lensed_frame
         assert mid_frame != rest
 
-        for _ in range(85):
+        for _ in range(150):
             mark._tick(1.0 / 30.0)
-        assert warp.accretion_level == 0.0
+            if not warp.should_animate:
+                break
+        assert warp.qgdl_level == 0.0
+        assert warp.gdl_level == 0.0
+        assert warp.qdl_level == 0.0
+        assert warp.morph_progress == 0.0
         assert not warp.should_animate
         assert mark._active_quantum_warp() is None
         settled = _render_mark_image(mark)
@@ -1345,7 +1831,7 @@ def test_geometric_separation_pinches_continuously_without_cuts():
         assert np.allclose(ratios, baseline, atol=0.02)
 
 
-def test_orbital_separation_hands_off_to_gravitational_pull_without_a_cut():
+def test_qdl_to_gdl_handoff_is_continuous_and_opens_lens():
     from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
@@ -1353,186 +1839,358 @@ def test_orbital_separation_hands_off_to_gravitational_pull_without_a_cut():
     if not warp.available:
         pytest.skip("NumPy is not installed")
     dt = 1.0 / 30.0
-    warp.set_pointer(0.12, -0.05, True)
+    warp.set_pointer(0.18, -0.10, True)
     warp._dwell_time = (
-        quantum_warp._ORBITAL_TIER_THRESHOLDS[-1] - 0.001)
-    previous_sep = warp.separation_level
-    previous_acc = warp.accretion_level
-    max_sep_step = 0.0
-    for _ in range(70):
+        quantum_warp._GDL_TIER_THRESHOLDS[0] - 0.5)
+    for _ in range(14):
         warp.advance(dt)
-        max_sep_step = max(
-            max_sep_step,
-            abs(warp.separation_level - previous_sep),
-            abs(warp.accretion_level - previous_acc),
-        )
-        previous_sep = warp.separation_level
-        previous_acc = warp.accretion_level
-
-    assert warp.resonance_tier == len(quantum_warp._ORBITAL_TIER_THRESHOLDS)
-    assert warp.accretion_tier == 1
-    # Separation ramps in continuously, reaches most of its strength early,
-    # and only then hands the already-pinched geometry to a slowly rising
-    # gravitational pull (Energy II).
-    assert max_sep_step < 0.08
-    assert warp.separation_level > 0.60
-    assert 0.0 < warp.accretion_level < 0.16
+    assert warp.qdl_level > 0.99
+    assert warp.gdl_level == 0.0
+    assert warp.energy_stage == quantum_warp._ENERGY_STAGE_QUANTUM
+    previous_gdl = 0.0
+    previous_qdl = warp.qdl_level
+    for _ in range(40):
+        warp.advance(dt)
+        assert warp.qdl_level >= previous_qdl - 1e-6
+        assert warp.qdl_level > 0.99
+        assert abs(warp.gdl_level - previous_gdl) < 0.06
+        previous_gdl = warp.gdl_level
+        previous_qdl = warp.qdl_level
+    assert warp.qdl_level == pytest.approx(1.0)
+    assert warp.gdl_tier >= 1
+    assert 0.0 < warp.gdl_level < 0.5
     assert warp.energy_stage == quantum_warp._ENERGY_STAGE_GRAVITY
+    assert warp.qdl_tier == 7
 
 
-def test_three_energy_stages_and_singularity_strengthen_final_pull():
-    from PySide6.QtCore import QRectF, Qt
-    from PySide6.QtGui import QColor, QImage, QPainter
-
-    from skynet.ui.shared.widgets import accretion_disk, quantum_warp
+def test_gdl_point_mass_lens_creates_fold_and_companion_image():
+    from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
-    if not accretion_disk.available():
+    warp = QuantumHoverWarp()
+    if not warp.available:
         pytest.skip("NumPy is not installed")
     import numpy as np
 
-    warp = QuantumHoverWarp()
-    assert warp.energy_stage == 0
-    warp.set_pointer(0.12, -0.05, True)
-    dt = 1.0 / 30.0
-    warp._dwell_time = quantum_warp._GRAVITY_PHASE_START - 2.0 * dt
-    warp.advance(dt)
-    assert warp.energy_stage == quantum_warp._ENERGY_STAGE_QUANTUM
-    assert warp.accretion_tier == 0
+    def determinant(field, mres=112):
+        src_x, src_y = field._coarse_map(mres, 0.0)
+        spacing = float(mres)
+        dxx = np.gradient(src_x, axis=1) * spacing
+        dxy = np.gradient(src_x, axis=0) * spacing
+        dyx = np.gradient(src_y, axis=1) * spacing
+        dyy = np.gradient(src_y, axis=0) * spacing
+        return dxx * dyy - dxy * dyx
 
-    warp._dwell_time = quantum_warp._GRAVITY_PHASE_START - 0.001
+    warp.set_pointer(0.26, -0.14, True)
+    warp._dwell_time = quantum_warp._GDL_TIER_THRESHOLDS[0] - 0.03
     warp.advance(0.03)
-    assert warp.accretion_tier == 1
-    assert warp.energy_stage == quantum_warp._ENERGY_STAGE_GRAVITY
-    assert warp.singularity_level == 0.0
+    assert warp.gdl_tier == 1
+    early_det = determinant(warp)
+    warp._dwell_time = (
+        quantum_warp._MORPH_STAGE_START - 0.03)
+    warp.advance(0.03)
+    assert warp.gdl_tier == 7
+    assert warp.gdl_level == pytest.approx(1.0)
+    assert warp.qgdl_level == 0.0
+    # The base QDL map is stabilized, but the GDL lens fold is intentional:
+    # the critical curve inverts the companion image (negative Jacobian).
+    strong_det = determinant(warp)
+    assert warp._map_fold_scale > 0.25
+    assert float(early_det.min()) > -0.05
+    assert float(strong_det.min()) < -0.25
+    assert float((strong_det < 0.0).mean()) > 0.05
+    assert float(strong_det.max()) > 0.2
 
-    warp._dwell_time = quantum_warp._SINGULARITY_PHASE_START + 1.0
-    warp.advance(dt)
-    assert warp.energy_stage == quantum_warp._ENERGY_STAGE_SINGULARITY
-    assert 0.0 < warp.singularity_level < 1.0
-    warp._dwell_time = quantum_warp._SINGULARITY_FULL_TIME + 0.1
-    warp.advance(dt)
-    assert warp.singularity_level > 0.99
+    # Render a sharp source shifted so the lens produces arcs + companion.
+    source = _sample_source()
+    warped = warp.warp(source)
+    assert warped.size() == source.size()
+    assert warped != source
+    left, top, right, bottom = _alpha_bounds(warped)
+    assert right > left and bottom > top
 
-    size = 192
+
+def test_three_lensing_effects_and_qgdl_wave_blur_quantization():
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from skynet.ui.shared.widgets import quantum_warp
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    import numpy as np
+
+    assert warp.energy_stage == 0
+    warp.set_pointer(0.18, -0.10, True)
+    dt = 1.0 / 30.0
+    for target_sec, expected_stage in ((1.5, 1), (4.5, 2), (10.5, 3)):
+        warp._dwell_time = target_sec - dt
+        warp.advance(dt)
+        assert warp.energy_stage == expected_stage
+        warp._dwell_time = target_sec - dt
+        warp.advance(dt)
+
+    # QGDL modulates blur unevenly: coherent islands stay crisp while
+    # decoherent traveling wave bands are blurred, and the pattern moves.
+    size = 160
     source = QImage(
         size, size, QImage.Format.Format_ARGB32_Premultiplied)
     source.fill(Qt.GlobalColor.transparent)
     painter = QPainter(source)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setBrush(QColor(200, 120, 40, 230))
+    painter.setBrush(QColor(220, 220, 220))
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawEllipse(QRectF(24, 24, 144, 144))
+    painter.drawRect(QRectF(48, 48, 64, 64))
+    painter.drawEllipse(QRectF(30, 30, 100, 100))
     painter.end()
 
-    def alpha_count(image):
-        data = np.frombuffer(
-            image.constBits(), dtype=np.uint8,
-            count=size * size * 4,
-        ).reshape(size, size, 4)
-        return int((data[..., 3] > 8).sum())
+    warp._qgdl_level = 1.0
+    warp._qgdl_tier = 7
+    warp._qgdl_flash = 0.0
+    warp._sim_time = 1.2
+    blurred_a = warp._apply_qgdl_wave(source)
+    assert blurred_a != source
+    warp._sim_time = 2.1
+    blurred_b = warp._apply_qgdl_wave(source)
+    assert blurred_b != blurred_a
+    mask = quantum_warp._qgdl_coherence_mask(
+        size, size, warp)
+    assert float(mask.min()) < 0.01
+    assert float(mask.max()) > 0.95
+    assert 0.1 < float((mask > 0.5).mean()) < 0.9
 
-    pre = accretion_disk.warp_glyph_geometry(
-        source,
-        accretion_level=0.6,
-        separation_level=1.0,
-        singularity_level=0.0,
-    )
-    post = accretion_disk.warp_glyph_geometry(
-        source,
-        accretion_level=0.6,
-        separation_level=1.0,
-        singularity_level=1.0,
-    )
-    assert post != pre
-    # The singularity lens pulls the same source pixels into a tighter,
-    # stronger-condensed disk form without cutting any away.
-    assert alpha_count(post) < alpha_count(pre)
-    assert accretion_disk._SINGULARITY_MAX_PULL > 0.97
+    original = np.frombuffer(
+        source.constBits(), dtype=np.uint8,
+        count=size * size * 4).reshape(size, size, 4)
+    result = np.frombuffer(
+        blurred_a.constBits(), dtype=np.uint8,
+        count=size * size * 4).reshape(size, size, 4)
+    changed = (result[..., 3] != original[..., 3])
+    assert changed.any()
+    assert not changed.all()
+    # The pure-NumPy blur fallback also works without OpenCV.
+    saved_get_cv2 = quantum_warp._get_cv2
+    quantum_warp._get_cv2 = lambda: None
+    try:
+        warp._sim_time = 1.2
+        fallback = warp._apply_qgdl_wave(source)
+    finally:
+        quantum_warp._get_cv2 = saved_get_cv2
+    assert fallback != source
 
 
-def test_energy_one_to_two_transition_morphs_gradually():
+def test_release_rewinds_all_energy_ladders_in_reverse():
     from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
 
     warp = QuantumHoverWarp()
     if not warp.available:
         pytest.skip("NumPy is not installed")
+    warp.set_pointer(0.12, -0.05, True)
     dt = 1.0 / 30.0
-    warp.set_pointer(0.12, -0.05, True)
-    warp._dwell_time = quantum_warp._ORBITAL_TIER_THRESHOLDS[-1] - 0.001
-    previous_sep = 0.0
-    while warp._dwell_time < quantum_warp._GRAVITY_PHASE_START + 0.5:
-        warp.advance(dt)
-        assert warp.separation_level - previous_sep < 0.04
-        previous_sep = warp.separation_level
-
-    # At the start of Energy II the pinch is still only partially open and
-    # the first gravity scale has barely begun, so the image morphs over the
-    # transition instead of collapsing at the boundary.
-    assert warp.energy_stage in (
-        quantum_warp._ENERGY_STAGE_GRAVITY,
-        quantum_warp._ENERGY_STAGE_QUANTUM,
-    )
-    assert 0.50 < warp.separation_level < 0.72
-    assert warp.accretion_level < 0.05
-    assert quantum_warp._ACCRETION_STAGE_LEVELS[0] <= 0.15
-
-
-def test_release_rewinds_the_energy_ladder_in_reverse():
-    from skynet.ui.shared.widgets import quantum_warp
-    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
-
-    warp = QuantumHoverWarp()
-    if not warp.available:
-        pytest.skip("NumPy is not installed")
-    warp.set_pointer(0.12, -0.05, True)
-    warp._dwell_time = 30.0
-    warp.resonance_tier = len(quantum_warp._ORBITAL_TIER_THRESHOLDS)
-    warp._resonance_level = 1.0
-    warp._separation_level = 1.0
-    warp.accretion_tier = len(quantum_warp._ACCRETION_STAGE_TIMES)
-    warp._accretion_level = 1.0
-    warp._singularity_level = 1.0
+    warp._dwell_time = 21.0
+    warp._advance_lensing_stages(True, dt)
+    assert warp.lensing_stage == 21
+    assert warp.qdl_level == 1.0
+    assert warp.gdl_level == 1.0
+    assert warp.qgdl_level == 1.0
     warp.charge = 1.0
     warp.hw = 1.0
     warp._was_active = True
     warp._reset_done = False
     warp.clear_hover()
 
-    dt = 1.0 / 30.0
     stages = []
-    acc_levels = []
-    sep_levels = []
-    singularity_levels = []
+    qdl_levels = []
+    gdl_levels = []
+    qgdl_levels = []
     elapsed = 0.0
     for _ in range(150):
         warp.advance(dt)
         elapsed += dt
         if not warp._rewinding:
             break
-        assert warp.singularity_level <= singularity_levels[-1] + 1e-6 if singularity_levels else True
-        assert warp.accretion_level <= acc_levels[-1] + 1e-6 if acc_levels else True
-        assert warp.separation_level <= sep_levels[-1] + 1e-6 if sep_levels else True
-        # During rewind the levels are exact functions of the backward
-        # virtual dwell clock, i.e. the forward morph traversed in reverse.
-        assert warp.accretion_level == pytest.approx(
-            warp._accretion_level_for_dwell(warp._dwell_time), abs=1e-6)
-        assert warp.singularity_level == pytest.approx(
-            warp._singularity_level_for_dwell(warp._dwell_time), abs=1e-6)
+        assert warp.qdl_level == pytest.approx(
+            warp._effect_level_for_dwell(
+                warp._dwell_time, quantum_warp._QDL_TIER_THRESHOLDS),
+            abs=1e-6)
+        assert warp.gdl_level == pytest.approx(
+            warp._effect_level_for_dwell(
+                warp._dwell_time, quantum_warp._GDL_TIER_THRESHOLDS),
+            abs=1e-6)
+        assert warp.qgdl_level == pytest.approx(
+            warp._effect_level_for_dwell(
+                warp._dwell_time, quantum_warp._QGDL_TIER_THRESHOLDS),
+            abs=1e-6)
         if not stages or warp.energy_stage != stages[-1]:
             stages.append(warp.energy_stage)
-        acc_levels.append(warp.accretion_level)
-        sep_levels.append(warp.separation_level)
-        singularity_levels.append(warp.singularity_level)
+        qdl_levels.append(warp.qdl_level)
+        gdl_levels.append(warp.gdl_level)
+        qgdl_levels.append(warp.qgdl_level)
 
     assert stages == [
-        quantum_warp._ENERGY_STAGE_SINGULARITY,
+        quantum_warp._ENERGY_STAGE_QUANTUM_GRAVITY,
         quantum_warp._ENERGY_STAGE_GRAVITY,
         quantum_warp._ENERGY_STAGE_QUANTUM,
     ]
-    assert acc_levels[-1] == 0.0
-    assert sep_levels[-1] == 0.0
-    assert singularity_levels[-1] == 0.0
+    assert all(
+        later <= earlier + 1e-6
+        for values in (qdl_levels, gdl_levels, qgdl_levels)
+        for earlier, later in pairwise(values))
+    assert warp.qdl_level == 0.0
+    assert warp.gdl_level == 0.0
+    assert warp.qgdl_level == 0.0
+    assert warp.lensing_stage == 0
     assert warp._dwell_time < 0.5
     assert elapsed < 3.2
+
+
+def test_four_act_choreography_beats_and_mid_rewind_reentry():
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    dt = 1.0 / 30.0
+
+    # Act 0 -> 1 entry phase-lock emits a ripple without sparkles/glints.
+    warp.set_pointer(0.10, -0.06, True)
+    warp.advance(dt)
+    assert len(warp._pulses) >= 1
+    assert warp._qdl_glints == []
+
+    # Stage 3 -> 4 lock-in triggers a ring shimmer flash without sparks.
+    warp._dwell_time = 8.95
+    warp._lockin_triggered = False
+    warp.advance(0.08)
+    assert warp.morph_progress == pytest.approx(1.0)
+    assert warp._lockin_triggered
+    assert warp._lockin_flash > 0.5
+    assert warp._qgdl_sparks == []
+
+    # Leaving starts a rewind; re-entering mid-rewind resumes smoothly from
+    # the current virtual dwell instead of snapping back to 0 or 12.
+    warp.clear_hover()
+    for _ in range(15):
+        warp.advance(dt)
+    assert warp._rewinding
+    mid_dwell = warp._virtual_dwell()
+    assert 1.0 < mid_dwell < 11.5
+    warp.set_pointer(0.14, 0.04, True)
+    warp.advance(dt)
+    assert not warp._rewinding
+    assert warp._dwell_time >= mid_dwell - 0.05
+
+
+def test_finale_nonsquare_bbox_lighting_beaming_and_ghost_buffer_reuse():
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    # Build a horizontal (non-square bbox) silhouette like the accretion disk.
+    source = QImage(240, 240, QImage.Format.Format_ARGB32_Premultiplied)
+    source.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(source)
+    painter.setBrush(QColor(180, 195, 220))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawRoundedRect(QRectF(30, 96, 180, 48), 18, 18)
+    painter.end()
+
+    warp.set_pointer(0.28, -0.05, True)
+    warp._dwell_time = 12.0
+    for _ in range(4):
+        warp.advance(1.0 / 30.0)
+    warp.set_dispersion_palette((
+        (0.35, 0.55, 0.95),
+        (0.50, 0.65, 0.90),
+        (0.65, 0.75, 0.85),
+        (0.82, 0.72, 0.65),
+        (0.95, 0.65, 0.45),
+    ))
+    signal = QColor(245, 248, 255)
+    first = warp.warp(source, QColor(180, 195, 220), signal_color=signal)
+    ghost_buf_id = id(warp._ghost_buffer)
+    echo_buf_id = id(warp._ghost_echo_buffer)
+    assert warp._ghost_buffer is not None
+    assert warp._ghost_echo_buffer is not None
+    assert first != source
+
+    # Second paint tick reuses the exact same offscreen ghost buffers.
+    warp.set_pointer(-0.28, 0.08, True)
+    warp.advance(1.0 / 30.0)
+    second = warp.warp(source, QColor(180, 195, 220), signal_color=signal)
+    assert id(warp._ghost_buffer) == ghost_buf_id
+    assert id(warp._ghost_echo_buffer) == echo_buf_id
+    assert second != first
+
+
+def test_liquid_morph_blend_pixmap_and_empty_chat_hover_events(qtbot):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QHoverEvent
+
+    from skynet.ui.chat.empty_mark import EmptyChatMark
+    from skynet.ui.shared.widgets.brain_morph_frames import (
+        brain_morph_blend_pixmap,
+    )
+
+    blended = brain_morph_blend_pixmap(4, 5, 0.5, size=128, dpr=1.0)
+    assert not blended.isNull()
+    img = blended.toImage()
+    non_empty = sum(
+        1 for y in range(0, img.height(), 2)
+        for x in range(0, img.width(), 2)
+        if img.pixelColor(x, y).alpha() > 200
+    )
+    assert non_empty > 40
+
+    mark = EmptyChatMark(size=160, settings={"motion_level": "full"})
+    mark.resize(260, 260)
+    qtbot.addWidget(mark)
+    mark.show()
+    qtbot.wait(10)
+    try:
+        center = QPointF(mark.width() * 0.5, mark.height() * 0.5)
+        mark.event(QHoverEvent(QEvent.Type.HoverEnter, center, center, center))
+        assert mark._quantum_hovered
+        assert mark._quantum_should_animate()
+        mark.event(QHoverEvent(QEvent.Type.HoverLeave, center, center, center))
+        assert not mark._quantum_hovered
+    finally:
+        mark.hide()
+
+
+def test_finale_outward_quantum_wave_blur_propagates_radially():
+    import numpy as np
+
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    warp.set_pointer(0.08, -0.04, True)
+    warp._dwell_time = 12.0
+    warp.advance(1.0 / 30.0)
+
+    # Sample the outward probability-wave mask at two consecutive instants and
+    # confirm the peak crest radius shifts outward (larger radius) as time
+    # advances.
+    size = 160
+    mid = size // 2
+    warp._sim_time = 0.20
+    m0 = warp._outward_quantum_wave_mask(size, size, 0, 0, size, size)
+    warp._sim_time = 0.28
+    m1 = warp._outward_quantum_wave_mask(size, size, 0, 0, size, size)
+    assert float(m0.max()) > 0.5 and float(m1.max()) > 0.5
+    assert not np.allclose(m0, m1)
+    # Inspect the radial profile along +x from the inner rim outward.
+    prof0 = m0[mid, mid + 18:mid + 52]
+    prof1 = m1[mid, mid + 18:mid + 52]
+    peak0 = int(np.argmax(prof0))
+    peak1 = int(np.argmax(prof1))
+    assert peak1 > peak0

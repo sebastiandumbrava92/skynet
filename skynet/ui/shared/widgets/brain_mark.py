@@ -1303,11 +1303,15 @@ class _ChorusEngine:
             self._fire_timer = 0.2
 
 
-def _build_glow_masks(mark_px, extent_scale=_MARK_EXTENT):
+_GLOW_VARIANT_CACHE_LIMIT = 64
+
+
+def _build_glow_masks(mark_px, extent_scale=_MARK_EXTENT, source=None):
     """Return tight and wide white-alpha glow masks and their alpha peaks."""
     base = 96
     inner = max(12, round(base / float(extent_scale)))
-    source = brain_mask_pixmap(inner, 1.0)
+    if source is None:
+        source = brain_mask_pixmap(inner, 1.0)
     offset = (base - inner) / 2.0
     source_scale = inner / max(1.0, float(mark_px))
     tight_sigma = max(0.75, min(6.0, mark_px * 0.033)) * source_scale
@@ -2385,15 +2389,11 @@ class BrainMarkSurface(QWidget):
             QColor(color("accent_hover")).name(),
         )
 
-    def _quantum_accretion_pre_morphed(self, dispersion_layer):
-        del dispersion_layer
-        return False
-
     def _apply_warps(self, image, distortion, tint=None,
                      dispersion_layer="glyph"):
-        """Compose the pointer quantum warp with the activity fisheye warp.
+        """Compose the pointer quantum lensing warp with the activity fisheye.
 
-        The quantum warp bends the glyph around the pointer first; the
+        The QDL/GDL/QGDL lensing bends the glyph around the pointer first; the
         acceleration / deceleration fisheye is then applied in display space
         around the mark centre so both distortions stay visible together.
         Dispersion colours are resolved from the active theme per layer.
@@ -2407,8 +2407,8 @@ class BrainMarkSurface(QWidget):
                 image, tint,
                 dispersion_palette=palette,
                 dispersion_scale=dispersion_scale,
-                accretion_pre_morphed=self._quantum_accretion_pre_morphed(
-                    dispersion_layer),
+                signal_color=self._signal_color(),
+                light_gain=0.50 if dispersion_layer == "bloom" else 1.0,
             )
         return self._warp_fisheye(image, distortion)
 
@@ -2971,7 +2971,7 @@ class BrainMarkSurface(QWidget):
         accent = QColor(render_color)
         signal = self._signal_color()
         unit = mark_px / 24.0
-        mask = self._brain_mask(round(mark_px), render_dpr)
+        mask = None
 
         def apply_pose(target):
             target.scale(physical / extent, physical / extent)
@@ -2990,7 +2990,7 @@ class BrainMarkSurface(QWidget):
         # waves, stars, and glints stay legible without recoloring the glyph.
         base_alpha = self._base_glyph_alpha(
             activity, accent, error, anim_time, enabled, subtle)
-        bp.drawPixmap(0, 0, mask)
+        self._draw_mask_layers(bp, round(mark_px), render_dpr)
         bp.save()
         bp.setCompositionMode(
             QPainter.CompositionMode.CompositionMode_SourceIn)
@@ -3024,7 +3024,7 @@ class BrainMarkSurface(QWidget):
                 sp.setRenderHint(QPainter.RenderHint.Antialiasing)
                 sp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
                 apply_pose(sp)
-                sp.drawPixmap(0, 0, mask)
+                self._draw_mask_layers(sp, round(mark_px), render_dpr)
                 sp.end()
 
                 self._wave_buffer.fill(Qt.GlobalColor.transparent)
@@ -3070,6 +3070,8 @@ class BrainMarkSurface(QWidget):
 
             # 3. Error glitch slices are applied in glyph-local pixels.
             if error > 0.015:
+                if mask is None:
+                    mask = self._brain_mask(round(mark_px), render_dpr)
                 self._paint_error_glitch(
                     bp, mask, mark_px, unit, error, anim_time, subtle, accent)
 
@@ -3081,15 +3083,29 @@ class BrainMarkSurface(QWidget):
             draw_extent, draw_extent)
         painter.drawImage(destination, layer)
 
+    def _glow_source_pixmap(self, size):
+        """Return the silhouette source used to build bloom/echo masks."""
+        return brain_mask_pixmap(size, 1.0)
+
+    def _glow_variant_key(self):
+        """Return a cache discriminator for silhouette-changing marks."""
+        return
+
     def _glow_masks(self, mark_px, extent_scale=_MARK_EXTENT):
         bucket = max(16, round(mark_px / 8.0) * 8)
-        if abs(extent_scale - _MARK_EXTENT) > 1e-6:
-            key = (bucket, round(float(extent_scale), 2))
+        variant_key = self._glow_variant_key()
+        if (variant_key is not None
+                or abs(extent_scale - _MARK_EXTENT) > 1e-6):
+            key = (
+                bucket, round(float(extent_scale), 2), variant_key)
             variant = self._glow_variants.get(key)
             if variant is None:
-                if len(self._glow_variants) >= 4:
+                if len(self._glow_variants) >= _GLOW_VARIANT_CACHE_LIMIT:
                     self._glow_variants.clear()
-                variant = _build_glow_masks(float(bucket), extent_scale)
+                inner = max(12, round(96 / float(extent_scale)))
+                variant = _build_glow_masks(
+                    float(bucket), extent_scale,
+                    source=self._glow_source_pixmap(inner))
                 self._glow_variants[key] = variant
             return variant
         if self._glow_key != bucket or self._glow_tight is None:
@@ -3107,6 +3123,20 @@ class BrainMarkSurface(QWidget):
             self._glow_peaks[0],
             self._glow_peaks[1],
         )
+
+    def _mask_layers(self, mark_size, render_dpr):
+        """Return ``(pixmap, opacity)`` pairs composited as the glyph mask."""
+        return ((self._brain_mask(mark_size, render_dpr), 1.0),)
+
+    def _draw_mask_layers(self, painter, mark_size, render_dpr):
+        for pixmap, opacity in self._mask_layers(
+                mark_size, render_dpr):
+            if opacity <= 0.0:
+                continue
+            painter.save()
+            painter.setOpacity(max(0.0, min(1.0, float(opacity))))
+            painter.drawPixmap(0, 0, pixmap)
+            painter.restore()
 
     def _brain_mask(self, mark_size, render_dpr):
         key = (int(mark_size), round(float(render_dpr), 2))

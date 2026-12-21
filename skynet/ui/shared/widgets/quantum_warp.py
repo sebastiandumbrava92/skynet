@@ -1,37 +1,48 @@
-"""Hover-driven quantum spacetime warp for the large New-chat brain glyph.
+"""Hover-driven QDL/GDL/QGDL lensing warp for the large New-chat glyph.
 
-The effect is a pure coordinate warp of the rendered glyph pixels.  A 2-D
-time-dependent Schrödinger equation is evolved with a split-step Fourier
-method on a 64x64 grid:
+The effect warps the rendered glyph pixels over a 12-second, four-stage
+timeline (pointer motion accelerates the stage clock up to 1.35x):
 
-    i dψ/dt = [ -1/2 ∇² + V(x, y, t) ] ψ        (ħ = m = 1)
+* Stage 1 (seconds 0-3): QDL -- Quantum Distortion Lensing.  A 2-D
+  time-dependent Schrödinger equation is evolved with a split-step Fourier
+  method on a 64x64 grid, ``i dψ/dt = [-1/2 ∇² + V(x, y, t)] ψ`` (ħ = m = 1),
+  where ``V`` is a harmonic trap plus an attractive Gaussian pointer well.
+  Probability density, curvature, Bohmian current and frame dragging bend the
+  coordinate map, while each Energy stage injects an orbital-angular-momentum
+  wavepacket, emits a wavefront and deepens a traveling wave-like quantum
+  ripple.
+* Stage 2 (seconds 3-6): GDL -- Gravitational Distortion Lensing.  A
+  second-order effect sourced by the quantum wave field: pockets of lensing
+  condense on crests of wave acceleration (temporal second derivative of
+  smoothed probability density blended with spatial curvature), drift with
+  the probability current, and shear along the local acceleration gradient.
+  Their combined Einstein deflection ramps through seven internal Energy
+  tiers, producing arcs, Einstein rings and companion inverted images without
+  being locked to the pointer.  The brain stays crisp with no blur.
+* Stage 3 (seconds 6-9): Brain-to-Accretion-Disk morph.  While QDL and GDL
+  remain active and crisp, the 21-frame slideshow smoothly crossfades the
+  brain silhouette into the accretion disk.
+* Stage 4 (seconds 9-12 and hold): QGDL -- Accretion Disk Smoke propagating
+  via Schrödinger's wave equation.  With the accretion disk formed and QDL +
+  GDL still active alongside it, a 64x64 two-component incompressible
+  Schrödinger flow (Schrödinger's Smoke) paired with the live TDSE wave field
+  drives outward-propagating quantum smoke plumes and luminous wavefront
+  caustics off the accretion disk.
 
-``V`` is a harmonic background trap plus an attractive Gaussian well that
-follows the pointer while it hovers the glyph.  The resulting probability
-density ``|ψ|²`` (smoothed), its curvature, Bohmian current
-``j = Im(ψ* ∇ψ)`` and the frame-dragging of the moving well are folded into
-the coordinate map that resamples the glyph layer.  Pointer motion and the
-well's pumping also emit outgoing wavefront pulses that ripple across the
-mark.  Sustained dwell climbs a five-tier Orbital Resonance ladder: each
-tier injects a normalized orbital-angular-momentum wavepacket around the
-pointer well and emits a signature wavefront, while a smooth resonance level
-boosts density/curvature/shear structure and adds a slowly orbiting spectral
-dispersion coherence.  The final orbital tier starts geometric separation:
-the coordinate field opens continuous pinch-off fissures in the glyph instead
-of cutting to a new form.  Leaving after reaching a tier emits one collapse
-wavefront.  Sustained dwell then enters a gravitational-pull phase with five
-matching accretion energy scales that pull the already-pinched pixels into an
-edge-on, lensed accretion disk form (anchor geometry in
-:mod:`skynet.ui.shared.widgets.accretion_disk`): a thin band across the middle
-with a tall upper arch and smaller lower arch around an empty, invisible
-centre.  Separation and attraction are one continuous forward mapping of the
-same glyph pixels, reaching completion at 30 seconds, with no spin animation;
-pointer movement still drives roll, beaming and local vortex/hotspot.  Leaving
-collapses the unified field backward to reform the glyph.  Spectral dispersion
-samples the warped coverage through cool, centre and warm wavelength offsets
-and re-tints the fringes with a continuous palette derived from the active
-Skynet theme.  Apart from the accretion-disk layer itself, nothing is painted
-on top: output pixels are warped rendered pixels only.
+Leaving the glyph rewinds the lensing clock in reverse over a fixed duration
+independent of how long the pointer hovered, so every stage unwinds smoothly
+back to the brain.  The active interaction clock clamps at the completed
+timeline so a very long hold cannot stretch the reversal.  A tuned
+theme-derived spectral dispersion pass
+fades in with lensing energy (on the soft bloom at very large buffers) and a
+photon-ring highlight blends existing lensed glyph pixels toward the paired
+contrast ink along the Einstein ring, breaking into rotating interference arcs
+during QGDL.  The dreamy final hold adds a quantum finale: standing-wave
+fringes from counter-rotating lobes, a lobe twist in the warp map, three
+breathing superposition ghost echoes, rotating interference corona arcs, and
+sparse sparks triggered by QGDL stage flashes and the hold itself.  Nothing is
+painted outside the glyph coverage: output pixels are warped, blur-retinted,
+and contrast-lit rendered pixels only.
 
 NumPy is used when available (it is optional for Skynet); without it the
 controller disables itself and the mark keeps its normal painted appearance.
@@ -41,18 +52,15 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
-
-from skynet.ui.shared.widgets.accretion_disk import (
-    accretion_glyph_retention,
-    warp_glyph_geometry,
-)
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter
 
 try:  # NumPy is optional in Skynet; the effect simply stays off without it.
     import numpy as np
 except ImportError:  # pragma: no cover - exercised only without NumPy
     np = None
+
+from skynet.ui.shared.widgets.schrodinger_fluid import SchrodingerFluid
 
 _cv2 = None
 _cv2_checked = False
@@ -128,16 +136,16 @@ CENTER_FOLLOW = 0.16
 # offset vector is derived from the base warp displacement, so bands stay
 # parallel and vanish where the glyph is undistorted.  Fringe colours come
 # from a theme-supplied palette (see ``set_dispersion_palette``).
-CHROMATIC_SPREAD = 0.18
+CHROMATIC_SPREAD = 0.23
 _BAND_POSITIONS = (-1.0, -0.5, 0.0, 0.5, 1.0)
 _SAMPLE_POSITIONS = (-1.0, 0.0, 1.0)
 _SAMPLE_SIDE_WEIGHT = 0.30
 
 # Per-layer dispersion strengths: the crisp glyph body stays readable while
 # the soft bloom carries a wider prismatic halo.
-GLYPH_DISPERSION_SCALE = 0.55
-BLOOM_DISPERSION_SCALE = 1.35
-ECHO_DISPERSION_SCALE = 0.75
+GLYPH_DISPERSION_SCALE = 0.50
+BLOOM_DISPERSION_SCALE = 1.22
+ECHO_DISPERSION_SCALE = 0.82
 
 # Outgoing wavefront pulses emitted by the pumped well.  They travel across
 # the glyph and radially displace glyph pixels as each ring passes.
@@ -148,89 +156,199 @@ _PULSE_SPEED = 1.15
 _PULSE_WIDTH = 0.105
 _PULSE_WAVENUMBER = 20.0
 _PULSE_DECAY = 0.85
-_PULSE_DISPLACEMENT = 0.012
+_PULSE_DISPLACEMENT = 0.010
+# Pulses ease in only after their front has travelled away from the pointer
+# well so no persistent ripple sits directly under the cursor.
+_PULSE_EMIT_START = 0.03
+_PULSE_EMIT_FULL = 0.15
 
-# Orbital Resonance ladder.  Continuous dwell on the glyph climbs five
-# quantized energy tiers.  Each tier injects a normalized
-# orbital-angular-momentum wavepacket around the pointer well (alternating
-# chirality and order) and emits a signature wavefront.  The final tier is the
-# geometric separation threshold: the quantum field starts opening real
-# pinch-offs in the glyph, handing the already-distorted geometry into the
-# gravitational pull phase instead of cutting to a new form.
-_ORBITAL_TIER_THRESHOLDS = (2.4, 4.8, 7.2, 9.6, 12.0)
-_ORBITAL_SUBTLE_THRESHOLD_SCALE = 1.35
-_ORBITAL_MODES = (1, -2, 3, -4, 5)
-_ORBITAL_SIGMA = 0.29
-_ORBITAL_INJECT_GAIN = 0.38
-_ORBITAL_TIER_GAIN = (0.90, 1.00, 1.12, 1.22, 1.34)
-_ORBITAL_ATTACK_RATE = 2.0
-_ORBITAL_RELEASE_RATE = 0.80
-_ORBITAL_FLASH_DECAY = 1.30
-_ORBITAL_DISPERSION = 0.11
-_ORBITAL_DISPERSION_OMEGA = 1.15
-_SEPARATION_TIER = len(_ORBITAL_TIER_THRESHOLDS)
+# Four-part evolution timeline.  The brain stays crisp through QDL and GDL,
+# morphs into the accretion disk in Stage 3, and then ignites Schrödinger-wave
+# accretion disk smoke (QGDL) in Stage 4 while QDL and GDL remain active.
+# Pointer motion accelerates the stage clock up to 1.35x, while subtle motion
+# mode stretches it:
+#
+#   Stage 1 (0-3s)  -> QDL  (7 internal Energy tiers: quantum wiggles)
+#   Stage 2 (3-6s)  -> GDL  (7 internal Energy tiers: + gravitational lensing)
+#   Stage 3 (6-9s)  -> 21-frame brain-to-accretion-disk slideshow morph
+#   Stage 4 (9-12s) -> QGDL (7 internal Energy tiers: + Schrödinger-wave
+#                      accretion disk smoke)
+#
+# Each internal tier ramps in over 3/7 seconds; all four stages complete at
+# 12 seconds.  "Energy" is the artistic intensity of the lensing effect, not a
+# physical energy readout.
+_LENSING_STAGE_COUNT = 7
+_EFFECT_STAGE_DURATION = 3.0
+_MORPH_STAGE_START = 2.0 * _EFFECT_STAGE_DURATION
+_MORPH_STAGE_DURATION = 3.0
+_LENSING_STAGE_DURATION = _EFFECT_STAGE_DURATION / _LENSING_STAGE_COUNT
+# Moving the pointer (or accelerating it) energizes the quantum stage clock,
+# letting engaged users reach the later stages sooner without changing the
+# resting 12-second choreography.
+_STAGE_MOTION_BOOST = 0.28
+_STAGE_ACCEL_BOOST = 0.07
+_STAGE_SPEED_MAX = 1.35
+_QDL_TIER_THRESHOLDS = tuple(
+    index * _LENSING_STAGE_DURATION
+    for index in range(_LENSING_STAGE_COUNT))
+_GDL_TIER_THRESHOLDS = tuple(
+    _EFFECT_STAGE_DURATION + index * _LENSING_STAGE_DURATION
+    for index in range(_LENSING_STAGE_COUNT))
+_QGDL_TIER_THRESHOLDS = tuple(
+    _MORPH_STAGE_START + _MORPH_STAGE_DURATION
+    + index * _LENSING_STAGE_DURATION
+    for index in range(_LENSING_STAGE_COUNT))
+_LENSING_STAGE_RAMP = _LENSING_STAGE_DURATION
+_LENSING_EFFECTS_TOTAL_TIME = (
+    _MORPH_STAGE_START + _MORPH_STAGE_DURATION + _EFFECT_STAGE_DURATION)
+_LENSING_TOTAL_TIME = _LENSING_EFFECTS_TOTAL_TIME
+_LENSING_STAGE_TOTAL = 3 * _LENSING_STAGE_COUNT
+_LENSING_SUBTLE_THRESHOLD_SCALE = 1.35
+_LENSING_SUBTLE_RAMP_SCALE = 1.15
 
-# Geometric separation (quantum pinch-off) envelope.  Separation opens after
-# the final orbital energy tier and stays engaged while the gravitational
-# pull draws the pinched lobes into the accretion form.  It collapses with
-# the disk on release so there is never a hard swap between geometries.
-_SEPARATION_ATTACK_RATE = 0.55
-_SEPARATION_RELEASE_RATE = 1.2
-_SEPARATION_RELEASE_DURATION = 1.4
-# Leaving the glyph rewinds the interaction clock through the same energy
-# ladder in reverse: singularity/high accretion scales first, then gravity and
-# pinch-off, finally the orbital tiers.  Longer interactions rewind longer,
-# capped at the accretion collapse duration.
-_REWIND_MIN_DURATION = 0.95
-_REWIND_SPEED = 10.7
-_REWIND_MAX_DURATION = 9.0
+# QDL artistic character: seven quantized wavepacket injections around the
+# pointer well (alternating chirality and order), outgoing wavefronts and a
+# traveling geometric wave ripple that deepens with each Energy stage.
+_QDL_MODES = (1, -2, 3, -4, 5, -6, 7)
+_QDL_SIGMA = 0.29
+_QDL_INJECT_GAIN = 0.38
+_QDL_TIER_GAIN = (0.90, 1.00, 1.12, 1.22, 1.34, 1.44, 1.54)
+_QDL_FLASH_DECAY = 1.30
+_QDL_DISPERSION = 0.11
+_QDL_DISPERSION_OMEGA = 1.15
+_QDL_WAVE_AMPLITUDE = 0.014
+_QDL_WAVE_K_BASE = 12.0
+_QDL_WAVE_K_STEP = 3.0
+_QDL_WAVE_OMEGA_BASE = 3.1
+_QDL_WAVE_OMEGA_STEP = 0.55
+_QDL_CREST_GAIN = 0.06
+_QDL_WAVE_LIGHT_SIGMA = 0.0048
+_QDL_CREST_MIN_RADIUS_FRAC = 0.16
+_QDL_WAVE_CORE_START = 0.015
+_QDL_WAVE_CORE_FULL = 0.11
+_QDL_GLINT_LIFE = 0.90
+_QDL_GLINT_GAIN = 0.72
+_QDL_GLINT_MAX = 12
 
-# Three macro energy phases:
-#   Energy I  (full quantum)              -> orbital ladder + pinch-off
-#   Energy II (quantum + gravity)         -> smooth gravitational handoff
-#   Energy III (quantum + gravity + singularity) -> singularity lens pull
+# Gravitational Distortion Lensing is a second-order relativistic effect
+# sourced by the quantum wave field.  Two broad, stately orbital mass wells
+# condense on wave-acceleration crests with a wide Schwarzschild core, bending
+# entire brain lobes into sweeping tangential Einstein arcs paired with macro
+# quadrupole tidal shear and subtle Lense-Thirring frame-dragging swirl.
+_GDL_THETA_E_MAX = 0.34
+_GDL_POCKET_CORE = 0.145
+_GDL_POCKET_MAX = 2
+_GDL_POCKET_MIN_SEP = 0.42
+_GDL_POCKET_RX = 0.62
+_GDL_POCKET_RY = 0.57
+_GDL_POCKET_REGION = _GDL_POCKET_RX
+_GDL_POCKET_EDGE_FADE = 0.16
+_GDL_POCKET_SPREAD = 0.56
+_GDL_POCKET_SCORE_FLOOR = 0.40
+_GDL_POCKET_THRESHOLD = 0.14
+_GDL_POCKET_MATCH_DIST = 0.42
+_GDL_POCKET_SPRING = 3.2
+_GDL_POCKET_DAMPING = 0.92
+_GDL_POCKET_FLOW_DRIFT = 0.48
+_GDL_POCKET_MAX_SPEED = 0.95
+_GDL_POCKET_DECAY = 2.2
+_GDL_POCKET_SHEAR = 0.36
+_GDL_POCKET_BIRTH_BOOST = 0.28
+_GDL_POCKET_FLASH_DECAY = 2.8
+_GDL_POCKET_SIZE_MIN = 0.88
+_GDL_POCKET_SIZE_SPAN = 0.32
+_GDL_ACCEL_NORM_PERCENTILE = 99.0
+_GDL_ACCEL_FIELD_SMOOTH = 12.0
+_GDL_ACCEL_TIME_WEIGHT = 0.58
+_GDL_MAX_DEFLECT = 0.68
+_GDL_TIDAL_SHEAR = 0.085
+_GDL_SWIRL_GAIN = 0.14
+_GDL_BREATH = 0.042
+_GDL_BREATH_RATE = 1.45
+_GDL_QUANTUM_BOOST = 0.18
+_GDL_DISPERSION_BOOST = 0.28
+_GDL_FLASH_DECAY = 1.25
+
+# QGDL artistic character: spatially selective decoherence.  A traveling
+# interference field sweeps the buffer, blending a crisp coherent image with a
+# blurred decoherent image in moving wave bands.  Higher Energy stages shorten
+# the wavelength, increase the blur radius and sharpen the coherence islands.
+_QGDL_MASK_RES = 96
+_QGDL_BLUR_SIGMA = 0.0095
+_QGDL_MAX_BLUR_MIX = 0.56
+_QGDL_CAUSTIC_GAIN = 0.20
+# Stage 4 / Finale outward-propagating quantum smoke wave parameters.
+# The broad, low-frequency quantum wavepacket is warped by the live
+# Schrödinger's Smoke fluid itself so the smoke plumes organically swell and
+# billow outward without rigid concentric rings.
+_QGDL_OUTWARD_K = 9.5
+_QGDL_OUTWARD_OMEGA = 2.6
+_QGDL_OUTWARD_GROUP_K = 4.2
+_QGDL_OUTWARD_GROUP_OMEGA = 1.25
+_QGDL_OUTWARD_MAX_MIX = 0.86
+_QGDL_OUTWARD_CAUSTIC_GAIN = 0.22
+_QGDL_WAVE_FREQ_BASE = 4.0
+_QGDL_WAVE_FREQ_STEP = 1.30
+_QGDL_WAVE_OMEGA_BASE = 1.85
+_QGDL_WAVE_OMEGA_STEP = 0.34
+_QGDL_WAVE_RADIAL_FREQ_BASE = 2.5
+_QGDL_WAVE_RADIAL_FREQ_STEP = 0.72
+_QGDL_WAVE_RADIAL_OMEGA = 2.65
+_QGDL_FLASH_DECAY = 1.35
+_QGDL_FLASH_BLUR_BOOST = 0.22
+_QGDL_FLASH_MASK_BOOST = 0.18
+_QGDL_POCKET_FADE = 0.15
+_QGDL_POCKET_ARC_FADE = 0.15
+_QGDL_FINE_FREQ = 1.85
+_QGDL_FINE_WEIGHT = 0.11
+# Incompressible Schrödinger flow (Schrödinger's Smoke) drives QGDL
+# coherence/decoherence as a real two-component quantum fluid.
+_QGDL_FLUID_WARP = 0.040
+_QGDL_FLUID_VEL_SOFT = 1.10
+_QGDL_FLUID_DRIVE = 1.00
+_QGDL_FLUID_STAGE_GAIN = 1.05
+# Step the smoke FFT at the 30 Hz paint cadence so the fluid warp and mask
+# glide smoothly without 20 Hz stepping artifacts.
+_QGDL_FLUID_STEP_INTERVAL = 0.032
+# Quantum finale: standing-wave fringes, counter-rotating lobes, ghost
+# superposition echoes, and sparse flash-triggered sparks layered over the
+# last QGDL stages and the final singularity hold.
+_FINALE_LEVEL_START = 0.35
+_FINALE_LEVEL_FULL = 0.90
+_FINALE_FRINGE_GAIN = 0.28
+_FINALE_FRINGE_DARK = 0.14
+_FINALE_FRINGE_FREQ = 20.0
+_FINALE_RADIAL_RATE = 2.65
+_FINALE_LOBE_RATE = 1.48
+_FINALE_LOBES_TWIST = 0.065
+_FINALE_TWIST_RADIAL_FREQ = 16.0
+_FINALE_TWIST_RADIAL_RATE = 2.05
+_FINALE_TWIST_LOBE_RATE = 1.18
+_FINALE_ARC_GAIN = 0.28
+_FINALE_BEAM_GAIN = 0.34
+_FINALE_PHOTON_RING_GAIN = 0.48
+_FINALE_PLASMA_GAIN = 0.24
+_FINALE_SPARK_WAKE_COOLDOWN = 0.12
+_MORPH_COLLAPSE_PINCH = 0.14
+_LOCKIN_FLASH_DECAY = 1.65
+_QGDL_SPARK_LIFE = 0.94
+_QGDL_SPARK_GAIN = 0.96
+_QGDL_SPARK_MAX = 44
+
+# Leaving the glyph reverses every active lensing stage smoothly back to the
+# brain.  The reversal scales proportionally from a snappy brief-graze exit
+# up to ``_REWIND_DURATION`` at full timeline, clamped so a long hold never
+# stretches the rewind.
+_REWIND_MIN_DURATION = 0.45
+_REWIND_DURATION = 1.65
+
+# Three macro lensing effects:
+#   Energy I   (QDL)       -> quantum distortion lensing
+#   Energy II  (QDL + GDL) -> plus gravitational distortion lensing
+#   Energy III (QDL + GDL + QGDL) -> plus quantum-gravity blur dynamics
 _ENERGY_STAGE_QUANTUM = 1
 _ENERGY_STAGE_GRAVITY = 2
-_ENERGY_STAGE_SINGULARITY = 3
-_GRAVITY_PHASE_START = 13.6
-_SINGULARITY_PHASE_START = 20.6
-_SINGULARITY_FULL_TIME = 27.6
-
-# Longer-term gravitational-pull / accretion phase.  The accretion phase has
-# the same number of energy scales as the orbital resonance ladder.  The first
-# two scales belong to Energy II (quantum + gravity); the final three ramp the
-# singularity lens and stronger pull for Energy III.  The final stage
-# completes the extreme-distortion accretion form at 30 seconds.
-_ACCRETION_STAGE_TIMES = (13.6, 17.1, 20.6, 24.1, 27.6)
-_ACCRETION_STAGE_LEVELS = (0.12, 0.28, 0.50, 0.76, 1.0)
-_ACCRETION_STAGE_RAMP = 2.4
-_ACCRETION_SUBTLE_THRESHOLD_SCALE = 1.35
-_ACCRETION_SUBTLE_RAMP_SCALE = 1.15
-# Leaving after any accretion stage collapses smoothly back to the glyph
-# instead of using the short .95s orbital reset.
-_ACCRETION_COLLAPSE_DURATION = 2.8
-_ACCRETION_FLASH_DECAY = 1.15
-_ACCRETION_QUANTUM_BOOST = 0.38
-_SEPARATION_QUANTUM_BOOST = 0.24
-_SINGULARITY_QUANTUM_BOOST = 0.30
-_SINGULARITY_DISPERSION_BOOST = 0.25
-
-# Accretion-disk pose follows the pointer without any global spin animation:
-# tilt/inclination, in-plane roll, beaming direction and the local
-# pointer vortex/hotspot all respond to cursor position and movement.
-_ACCRETION_TILT_BASE = 0.74
-_ACCRETION_TILT_BREATH = 0.06
-_ACCRETION_TILT_BREATH_RATE = 0.85
-_ACCRETION_TILT_POINTER = 0.12
-_ACCRETION_TILT_MOTION_Y = 0.08
-_ACCRETION_TILT_ACCEL_Y = 0.04
-_ACCRETION_TILT_MIN = 0.45
-_ACCRETION_TILT_SMOOTH = 4.6
-_ACCRETION_ROLL_POINTER = 0.16
-_ACCRETION_ROLL_TURN = 0.10
-_ACCRETION_ROLL_SMOOTH = 5.5
-_ACCRETION_BEAM_MOTION_X = 0.55
-_ACCRETION_BEAM_SMOOTH = 5.0
+_ENERGY_STAGE_QUANTUM_GRAVITY = 3
 
 # Pointer momentum injected into the pump wavepacket.
 _MOMENTUM_GAIN = 0.55
@@ -276,23 +394,28 @@ _ENERGY_PUMP_CEILING = 2.15
 _ENERGY_DISPERSION_BASELINE = 0.82
 _ENERGY_DISPERSION_CEILING = 1.90
 
-# Warp work-buffer resolution cap (per side, in pixels).  Larger glyph
-# buffers are warped at this resolution and smoothly scaled back.  Capping at
-# 448 trades some edge/fringe softness on the large New chat mark for a
-# noticeably smaller remap/composite footprint, especially on HiDPI displays.
-WARP_WORK_MAX = 448
-# Render-time spectral dispersion toggle.  When False the glyph is resampled
-# through the base coordinate map only: the chromatic band-alpha remaps and
-# dispersion compositor are skipped.  Set True to restore the full prismatic
-# fringe pipeline; the supporting maps and compositors remain intact.
-SPECTRAL_DISPERSION_ENABLED = False
+# Warp work-buffer resolution cap (per side, in pixels).  The glyph is warped
+# from an overscanned buffer at up to twice the glyph size, so a low cap
+# visibly softened large HiDPI marks.  This cap keeps the large New chat mark
+# crisp while still bounding remap work on very large displays.
+WARP_WORK_MAX = 768
+# Render-time spectral dispersion.  Theme-derived prismatic fringes are gated
+# by the active lensing energy and disabled for the expensive glyph layer at
+# low energy, so early stages stay clean and fast.
+SPECTRAL_DISPERSION_ENABLED = True
+# Full prismatic compositing is CPU-heavy on very large buffers; above this
+# work size only the cheaper soft bloom carries dispersion while the glyph
+# stays crisp and fast.
+WARP_DISPERSION_WORK_MAX = 560
+_DISPERSION_ENERGY_START = 0.01
+_DISPERSION_ENERGY_FULL = 0.18
 # The curvature field is smooth, so the coordinate map is evaluated on a
 # smaller lattice and bilinearly upsampled before resampling the glyph.
-# Lowered to 96 for speed; raise back to 128 to restore finer ripple detail.
+# 96x96 keeps the dreamy warp map fluid while cutting per-frame map work.
 WARP_MAP_RES = 96
 # Pure-NumPy fallback work cap (smaller to stay within the 30 fps budget when
 # OpenCV is not installed; chromatic resampling touches three maps).
-WARP_NUMPY_WORK_MAX = 256
+WARP_NUMPY_WORK_MAX = 320
 
 # Solver parameters.
 _OMEGA0 = 4.0
@@ -302,6 +425,18 @@ _WALL = 6.0
 _PUMP_RATE = 0.72
 _PUMP_SIGMA = 0.265
 _H = 2.0 / GRID_N
+
+# Once the QDL stages deepen, the gradient-heavy deformation terms scale back
+# so the shared Jacobian stabilizer does not contract the whole map (which
+# would make the pointer warp feel stiff).  The opening seconds keep their
+# full character.
+_MAP_RELIEF_START = 0.15
+_MAP_RELIEF_FULL = 0.75
+_MAP_RELIEF_MAX = 0.75
+_FINALE_FLUX_AMPLITUDE = 0.034
+_QGDL_FLOW_WARP = 0.20
+_QGDL_ACCEL_PHASE = 1.15
+_QGDL_MOTION_ANGLE_GAIN = 3.0
 
 # Gently under-damped attack spring (visible overshoot) and lingering release.
 # The softer attack lets the lens bloom in instead of snapping to full warp.
@@ -325,6 +460,36 @@ def _smoothstep_array(start, end, value, out=None):
     t += 3.0
     result *= t
     return result
+
+
+def _smoothstep(start, end, value):
+    t = max(0.0, min(1.0, (float(value) - start) / (end - start)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _smooth_grid(values):
+    """Separable 1-2-1 blur for a 64x64 wave-field grid."""
+    tmp = (
+        np.roll(values, -1, axis=1) + 2.0 * values
+        + np.roll(values, 1, axis=1)
+    ) * 0.25
+    return (
+        np.roll(tmp, -1, axis=0) + 2.0 * tmp
+        + np.roll(tmp, 1, axis=0)
+    ) * 0.25
+
+
+def _soft_normalize_field(values, percentile=_GDL_ACCEL_NORM_PERCENTILE):
+    """Normalize a wave-energy grid against a robust peak with soft clipping."""
+    flat = np.asarray(values).ravel()
+    if flat.size == 0:
+        return np.zeros_like(values, dtype=np.float32)
+    index = max(
+        0, min(flat.size - 1, int(flat.size * float(percentile) / 100.0)))
+    scale = float(np.partition(flat, index)[index])
+    if scale <= 1e-9:
+        return np.zeros_like(values, dtype=np.float32)
+    return (1.0 - np.exp(-values / scale)).astype(np.float32)
 
 
 _COARSE_LATTICE_CACHE = {}
@@ -501,6 +666,38 @@ def _default_dispersion_palette(accent_bgr):
     return tuple(palette)
 
 
+class _LensPocket:
+    """A transient gravitational-lensing pocket sourced by wave acceleration."""
+
+    __slots__ = (
+        "activity",
+        "axis_x",
+        "axis_y",
+        "flash",
+        "life",
+        "size",
+        "strength",
+        "vx",
+        "vy",
+        "x",
+        "y",
+    )
+
+    def __init__(self, x, y, activity, axis_x, axis_y, strength,
+                 size=1.0, flash=0.0):
+        self.x = float(x)
+        self.y = float(y)
+        self.activity = float(activity)
+        self.axis_x = float(axis_x)
+        self.axis_y = float(axis_y)
+        self.strength = float(strength)
+        self.size = float(size)
+        self.flash = float(flash)
+        self.vx = 0.0
+        self.vy = 0.0
+        self.life = 1.0
+
+
 class QuantumHoverWarp:
     """TDSE state and coordinate-warp parameters for one hovered glyph."""
 
@@ -561,34 +758,12 @@ class QuantumHoverWarp:
         self.charge = 0.0
         self._interaction_time = 0.0
         self._dwell_time = 0.0
-        self.resonance_tier = 0
-        self._resonance_level = 0.0
-        self._orbital_flash = 0.0
-        self._orbital_chirality = 1.0
         self._warp_maps_cache = None
         self._map_fold_scale = 1.0
-        self.accretion_tier = 0
-        self._accretion_level = 0.0
-        self._accretion_flash = 0.0
-        self._accretion_collapse = False
-        self._accretion_collapse_level = 0.0
-        self._accretion_collapse_time = 0.0
-        self._separation_level = 0.0
-        self._separation_collapse = False
-        self._separation_collapse_level = 0.0
-        self._separation_collapse_time = 0.0
-        self._singularity_level = 0.0
-        self._singularity_collapse = False
-        self._singularity_collapse_level = 0.0
-        self._singularity_collapse_time = 0.0
-        self._rewinding = False
-        self._rewind_time = 0.0
-        self._rewind_duration = 0.0
-        self._rewind_dwell_start = 0.0
-        self._rewind_charge_start = 0.0
-        self._disk_tilt = _ACCRETION_TILT_BASE
-        self._disk_roll = 0.0
-        self._disk_beam = 0.0
+        self._ghost_buffer = None
+        self._ghost_echo_buffer = None
+        self._light_axis_cache = None
+        self._reset_lensing_state()
         # Accent hint and theme-derived spectral palette.  The fallback is a
         # neutral luminance triad; brain_mark overrides it with theme tokens.
         self._accent_bgr = (232, 232, 232)
@@ -632,24 +807,60 @@ class QuantumHoverWarp:
         self._flow_x_sat = self._flow_x
         self._flow_y_sat = self._flow_y
         self._curvature_s = np.zeros_like(self._rho)
+        self._rho_prev = self._rho_s.copy()
+        self._rho_vel = np.zeros_like(self._rho)
+        self._rho_accel = np.zeros_like(self._rho)
+        self._wave_accel_field = np.zeros_like(self._rho)
+        self._last_compute_time = 0.0
+        self._gdl_pockets = []
         self._compute(self._well_x, self._well_y, 0.0)
+
+    def _reset_lensing_state(self):
+        """Reset the QDL / GDL / QGDL stage timeline and flashes."""
+        self.qdl_tier = 0
+        self.gdl_tier = 0
+        self.qgdl_tier = 0
+        self._qdl_level = 0.0
+        self._gdl_level = 0.0
+        self._qgdl_level = 0.0
+        self._qdl_flash = 0.0
+        self._gdl_flash = 0.0
+        self._qgdl_flash = 0.0
+        self._lockin_flash = 0.0
+        self._lockin_triggered = False
+        self._spark_wake_cd = 0.0
+        self._orbital_chirality = 1.0
+        self._gdl_pockets = []
+        self._gdl_seen_tier = 0
+        self._qdl_glints = []
+        self._qgdl_sparks = []
+        self._fluid = None
+        self._fluid_seen_tier = 0
+        self._fluid_sim_time = None
+        self._fluid_step_acc = 0.0
+        self._qgdl_spark_timer = 0.0
+        self._qgdl_spark_serial = 0
+        self._rewinding = False
+        self._rewind_time = 0.0
+        self._rewind_duration = 0.0
+        self._rewind_dwell_start = 0.0
+        self._rewind_charge_start = 0.0
 
     # -- public state -----------------------------------------------------
 
     @property
     def active(self):
         return self.available and (
-            self.hw > WARP_SNAP or self._accretion_level > 0.001
-            or self._separation_level > 0.001
-            or self._singularity_level > 0.001)
+            self.hw > WARP_SNAP or self._qdl_level > 0.001
+            or self._gdl_level > 0.001 or self._qgdl_level > 0.001)
 
     @property
     def should_animate(self):
         return self.available and (
             self._requested or self.hw > 0.001
-            or self._accretion_level > 0.001
-            or self._separation_level > 0.001
-            or self._singularity_level > 0.001 or not self._reset_done)
+            or self._qdl_level > 0.001
+            or self._gdl_level > 0.001
+            or self._qgdl_level > 0.001 or not self._reset_done)
 
     @property
     def hover_weight(self):
@@ -664,105 +875,197 @@ class QuantumHoverWarp:
         return max(0.0, min(1.0, self.charge))
 
     @property
-    def resonance_level(self):
-        return max(0.0, min(1.0, self._resonance_level))
+    def qdl_tier_value(self):
+        return self.qdl_tier
 
     @property
-    def orbital_tier(self):
-        return self.resonance_tier
+    def qdl_level(self):
+        return max(0.0, min(1.0, self._qdl_level))
 
     @property
-    def orbital_flash(self):
-        return max(0.0, min(1.0, self._orbital_flash))
+    def gdl_level(self):
+        return max(0.0, min(1.0, self._gdl_level))
+
+    def _incandescent_highlight_bgr(self, signal_color):
+        """Return a luminous BGR float32 highlight derived from the theme.
+
+        ``signal_color`` (``accent_text``) is dark on dark themes so text reads
+        on bright accent fills; using it directly for sparks, caustics, and
+        photon rings would paint dark smudges.  When the glyph accent itself is
+        bright, lift the accent toward incandescent white instead.
+        """
+        ab, ag, ar = (float(c) / 255.0 for c in self._accent_bgr)
+        accent_lum = 0.2126 * ar + 0.7152 * ag + 0.0722 * ab
+        if hasattr(signal_color, "blue"):
+            sb = signal_color.blueF()
+            sg = signal_color.greenF()
+            sr = signal_color.redF()
+        elif signal_color is not None and len(signal_color) >= 3:
+            sr, sg, sb = (float(c) for c in signal_color[:3])
+        else:
+            sb, sg, sr = ab, ag, ar
+        sig_lum = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb
+        if accent_lum >= 0.30:
+            # Dark theme (bright glyph accent): glow toward incandescent white.
+            lift = 0.72
+            hb = ab + (1.0 - ab) * lift
+            hg = ag + (1.0 - ag) * lift
+            hr = ar + (1.0 - ar) * lift
+        elif sig_lum > accent_lum + 0.15:
+            # Light theme with bright contrast ink: lift accent toward ink.
+            hb = ab * 0.22 + sb * 0.78
+            hg = ag * 0.22 + sg * 0.78
+            hr = ar * 0.22 + sr * 0.78
+        else:
+            hb = min(1.0, ab + (1.0 - ab) * 0.65)
+            hg = min(1.0, ag + (1.0 - ag) * 0.65)
+            hr = min(1.0, ar + (1.0 - ar) * 0.65)
+        return np.array((hb, hg, hr), dtype=np.float32)
+
+    def _stage2_pre_vapor(self):
+        """Return 0.0: the brain stays crisp through Stage 2 and Stage 3."""
+        return 0.0
+
+    def _stage4_crystallize(self):
+        """Return 0..1 accretion-disk formation factor from Stage 3 morph."""
+        return _smoothstep(0.08, 0.92, self.morph_progress)
+
+    def _finale_strength(self):
+        """Return 0..1 strength of the last-stage quantum finale effects."""
+        span = max(1e-6, _FINALE_LEVEL_FULL - _FINALE_LEVEL_START)
+        u = max(0.0, min(1.0, (self.qgdl_level - _FINALE_LEVEL_START) / span))
+        return u * u * (3.0 - 2.0 * u)
+
+    def _emit_qgdl_sparks(self, count, *, bias_angle=None):
+        """Queue sparse deterministic quantum sparks along the final ring."""
+        if np is None:
+            return
+        for _ in range(max(0, int(count))):
+            serial = self._qgdl_spark_serial
+            self._qgdl_spark_serial += 1
+            if bias_angle is not None:
+                spread = 0.55 * math.sin(serial * 2.399963 + self._sim_time)
+                angle = (float(bias_angle) + spread) % math.tau
+            else:
+                angle = (
+                    serial * 2.399963 + 0.35 * math.sin(
+                        self._sim_time * 0.7 + serial * 0.3)
+                ) % math.tau
+            radial = 0.32 + 0.14 * (
+                0.5 + 0.5 * math.sin(
+                    serial * 1.71 + self.qgdl_tier * 0.8))
+            seed = abs(
+                math.sin(serial * 12.9898 + self.qgdl_tier * 4.1) * 43758.5453
+            ) % 1.0
+            self._qgdl_sparks.append((
+                float(angle), float(radial), float(self._sim_time),
+                float(seed)))
+        if len(self._qgdl_sparks) > _QGDL_SPARK_MAX:
+            del self._qgdl_sparks[:-_QGDL_SPARK_MAX]
+        self._qgdl_spark_timer = 0.34 + 0.18 * (
+            0.5 + 0.5 * math.sin(self._sim_time * 0.83))
 
     @property
-    def accretion_level(self):
-        return max(0.0, min(1.0, self._accretion_level))
+    def qgdl_level(self):
+        return max(0.0, min(1.0, self._qgdl_level))
 
     @property
-    def separation_level(self):
-        return max(0.0, min(1.0, self._separation_level))
+    def qdl_flash(self):
+        return max(0.0, min(1.0, self._qdl_flash))
 
     @property
-    def separation_active(self):
-        return self._separation_level > 0.001
+    def gdl_flash(self):
+        return max(0.0, min(1.0, self._gdl_flash))
 
     @property
-    def singularity_level(self):
-        return max(0.0, min(1.0, self._singularity_level))
+    def qgdl_flash(self):
+        return max(0.0, min(1.0, self._qgdl_flash))
 
     @property
-    def singularity_active(self):
-        return self._singularity_level > 0.001
+    def lensing_stage(self):
+        """Return total completed Energy stage count (0..21)."""
+        return self.qdl_tier + self.gdl_tier + self.qgdl_tier
+
+    @property
+    def lensing_progress(self):
+        """Return continuous lensing-effect progress in 0..1.
+
+        The three QDL / GDL / QGDL effects each contribute one third.  It
+        reaches 1.0 when the third stage completes; the separate
+        ``morph_progress`` then drives the final slideshow stage.
+        """
+        progress = max(0.0, min(
+            1.0,
+            (self.qdl_level + self.gdl_level + self.qgdl_level)
+            / 3.0,
+        ))
+        if progress >= 1.0 - 1e-9:
+            return 1.0
+        return progress
+
+    @property
+    def morph_progress(self):
+        """Return Stage 3 brain-to-accretion-disk progress in 0..1.
+
+        The slideshow holds the brain through Stage 1 (QDL, 0-3s) and Stage 2
+        (GDL, 3-6s), advances smoothly into the accretion disk across Stage 3
+        (6-9s), and holds at 1.0 throughout Stage 4 (QGDL accretion smoke).
+        """
+        if not self.available:
+            return 0.0
+        dwell = (
+            self._virtual_dwell() if self._rewinding
+            else max(0.0, float(self._dwell_time)))
+        start = self._morph_stage_start()
+        duration = max(1e-6, self._morph_stage_duration())
+        u = (dwell - start) / duration
+        if u <= 1e-9:
+            return 0.0
+        if u >= 1.0 - 1e-9:
+            return 1.0
+        return u * u * (3.0 - 2.0 * u)
+
+    @property
+    def lensing_effect(self):
+        """Return the highest active lensing effect name."""
+        if self.qgdl_tier > 0 or self._qgdl_level > 0.001:
+            return "QGDL"
+        if self.gdl_tier > 0 or self._gdl_level > 0.001:
+            return "GDL"
+        if self.qdl_tier > 0 or self._qdl_level > 0.001:
+            return "QDL"
+        return "idle"
+
+    @property
+    def gravitational_pull(self):
+        """Return the GDL gravitational distortion lensing strength (0..1)."""
+        return self.gdl_level
 
     @property
     def energy_stage(self):
-        """Return the active macro energy stage (0 idle, 1, 2 or 3).
+        """Return the active macro lensing effect (0 idle, 1, 2 or 3).
 
-        Energy I is the full-quantum orbital ladder plus pinch-off separation;
-        Energy II adds the gravitational pull handoff; Energy III adds the
-        singularity lens and final strong condensation.
+        Energy I is QDL (quantum distortion lensing), Energy II adds GDL
+        (gravitational distortion lensing), and Energy III adds QGDL
+        (quantum-gravity distortion lensing with wave-like blur).
         """
         if not self.available:
             return 0
         scale = (
-            _ACCRETION_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-        if self._singularity_level > 0.001:
-            return _ENERGY_STAGE_SINGULARITY
+            _LENSING_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
+        if self._qgdl_level > 0.001:
+            return _ENERGY_STAGE_QUANTUM_GRAVITY
         if self._requested and (
-                self._dwell_time >= _SINGULARITY_PHASE_START * scale):
-            return _ENERGY_STAGE_SINGULARITY
-        if self._accretion_level > 0.001:
+                self._dwell_time >= _QGDL_TIER_THRESHOLDS[0] * scale):
+            return _ENERGY_STAGE_QUANTUM_GRAVITY
+        if self._gdl_level > 0.001:
             return _ENERGY_STAGE_GRAVITY
         if self._requested and (
-                self._dwell_time >= _GRAVITY_PHASE_START * scale):
+                self._dwell_time >= _GDL_TIER_THRESHOLDS[0] * scale):
             return _ENERGY_STAGE_GRAVITY
         if not self._requested and not self.should_animate:
             return 0
         return _ENERGY_STAGE_QUANTUM
-
-    @property
-    def gravitational_pull(self):
-        """Return the active gravitational-pull strength (0..1)."""
-        return max(self.accretion_level, self.separation_level)
-
-    @property
-    def accretion_flash(self):
-        return max(0.0, min(1.0, self._accretion_flash))
-
-    @property
-    def accretion_complete(self):
-        return bool(
-            self.accretion_tier >= len(_ACCRETION_STAGE_TIMES)
-            and self._accretion_level >= 0.999)
-
-    @property
-    def accretion_collapsing(self):
-        return bool(self._accretion_collapse)
-
-    @property
-    def accretion_release_progress(self):
-        if not self._accretion_collapse:
-            return 1.0
-        return max(0.0, min(
-            1.0, self._accretion_collapse_time / _ACCRETION_COLLAPSE_DURATION))
-
-    @property
-    def disk_tilt(self):
-        return max(0.0, min(1.0, self._disk_tilt))
-
-    @property
-    def disk_roll(self):
-        return self._disk_roll
-
-    @property
-    def disk_beam(self):
-        return self._disk_beam
-
-    @property
-    def disk_pointer(self):
-        inv_half = 1.0 / BUFFER_WORLD_HALF
-        return (self._well_x * inv_half, self._well_y * inv_half)
 
     @property
     def simulation_time(self):
@@ -797,10 +1100,12 @@ class QuantumHoverWarp:
         spin_surge = min(
             1.0, abs(self.lz) * 2.2 + abs(self.frame_drag) * 0.45)
         charge = self.energy_charge
-        resonance = self.resonance_level
-        resonance_flash = self.orbital_flash
-        accretion = self.accretion_level
-        accretion_flash = self.accretion_flash
+        qdl = self.qdl_level
+        qdl_flash = self.qdl_flash
+        gdl = self.gdl_level
+        gdl_flash = self.gdl_flash
+        qgdl = self.qgdl_level
+        qgdl_flash = self.qgdl_flash
         gesture = min(
             1.0, 0.60 * self._accel_strength
             + 0.35 * self._motion_strength
@@ -808,16 +1113,13 @@ class QuantumHoverWarp:
         beat = 0.86 + 0.14 * math.sin(
             self._sim_time * 7.4 + self.center_x * 3.0
             + self.center_y * 2.0)
-        separation = self.separation_level
-        singularity = self.singularity_level
         level = (
             0.30 + 0.18 * surge + 0.10 * excitation
             + 0.08 * spin_surge + 0.60 * charge + 0.07 * gesture
             + self._scale * (
-                0.16 * resonance + 0.10 * resonance_flash
-                + 0.12 * separation)
-            + 0.45 * accretion + 0.25 * accretion_flash
-            + 0.32 * singularity)
+                0.16 * qdl + 0.10 * qdl_flash
+                + 0.10 * gdl + 0.06 * gdl_flash
+                + 0.16 * qgdl + 0.10 * qgdl_flash))
         return max(0.0, min(1.0, self.hw * level * beat))
 
     @property
@@ -910,6 +1212,15 @@ class QuantumHoverWarp:
         self._dispersion_factor_luts = tuple(luts)
         self._dispersion_anchor = anchor
 
+    def _clear_wave_derivatives(self):
+        """Reset temporal wave-acceleration history before a ground state."""
+        self._rho_prev = None
+        self._last_compute_time = self._sim_time
+        if np is not None and self._rho is not None:
+            self._rho_vel = np.zeros_like(self._rho)
+            self._rho_accel = np.zeros_like(self._rho)
+            self._wave_accel_field = np.zeros_like(self._rho)
+
     def reset(self):
         """Return to the stationary harmonic ground state and idle state."""
         self._requested = False
@@ -942,32 +1253,7 @@ class QuantumHoverWarp:
         self.charge = 0.0
         self._interaction_time = 0.0
         self._dwell_time = 0.0
-        self.resonance_tier = 0
-        self._resonance_level = 0.0
-        self._orbital_flash = 0.0
-        self._orbital_chirality = 1.0
-        self.accretion_tier = 0
-        self._accretion_level = 0.0
-        self._accretion_flash = 0.0
-        self._accretion_collapse = False
-        self._accretion_collapse_level = 0.0
-        self._accretion_collapse_time = 0.0
-        self._separation_level = 0.0
-        self._separation_collapse = False
-        self._separation_collapse_level = 0.0
-        self._separation_collapse_time = 0.0
-        self._singularity_level = 0.0
-        self._singularity_collapse = False
-        self._singularity_collapse_level = 0.0
-        self._singularity_collapse_time = 0.0
-        self._rewinding = False
-        self._rewind_time = 0.0
-        self._rewind_duration = 0.0
-        self._rewind_dwell_start = 0.0
-        self._rewind_charge_start = 0.0
-        self._disk_tilt = _ACCRETION_TILT_BASE
-        self._disk_roll = 0.0
-        self._disk_beam = 0.0
+        self._reset_lensing_state()
         self._warp_maps_cache = None
         self._map_fold_scale = 1.0
         self._map_stamp += 1
@@ -975,6 +1261,7 @@ class QuantumHoverWarp:
         if not self.available:
             return
         self._psi = self._rest.copy()
+        self._clear_wave_derivatives()
         self._compute(self._well_x, self._well_y, 0.0)
         self._map_stamp += 1
 
@@ -1006,62 +1293,31 @@ class QuantumHoverWarp:
         self.charge = 0.0
         self._interaction_time = 0.0
         self._dwell_time = 0.0
-        self.resonance_tier = 0
-        self._resonance_level = 0.0
-        self._orbital_flash = 0.0
-        self._orbital_chirality = 1.0
-        self.accretion_tier = 0
-        self._accretion_level = 0.0
-        self._accretion_flash = 0.0
-        self._accretion_collapse = False
-        self._accretion_collapse_level = 0.0
-        self._accretion_collapse_time = 0.0
-        self._separation_level = 0.0
-        self._separation_collapse = False
-        self._separation_collapse_level = 0.0
-        self._separation_collapse_time = 0.0
-        self._singularity_level = 0.0
-        self._singularity_collapse = False
-        self._singularity_collapse_level = 0.0
-        self._singularity_collapse_time = 0.0
-        self._rewinding = False
-        self._rewind_time = 0.0
-        self._rewind_duration = 0.0
-        self._rewind_dwell_start = 0.0
-        self._rewind_charge_start = 0.0
-        self._disk_tilt = _ACCRETION_TILT_BASE
-        self._disk_roll = 0.0
-        self._disk_beam = 0.0
-        self._warp_maps_cache = None
-        self._map_fold_scale = 1.0
+        self._reset_lensing_state()
+        self._clear_wave_derivatives()
         self._compute(self._well_x, self._well_y, 0.0)
         self._map_stamp += 1
 
     # -- simulation -------------------------------------------------------
 
     def _begin_rewind(self):
-        """Start rewinding the interaction clock from the current dwell."""
-        start = max(0.0, float(self._dwell_time))
+        """Start a proportional reversal from the current lensing state.
+
+        Brief grazes unwind snappily (~0.45s), while deeper stages unwind
+        gracefully up to ``_REWIND_DURATION`` (1.65s), clamped at the completed
+        timeline so a long hold never stretches the reversal.
+        """
+        max_dwell = max(1e-6, self._max_lensing_dwell())
+        start = min(max(0.0, float(self._dwell_time)), max_dwell)
+        ratio = max(0.0, min(1.0, start / max_dwell))
         self._rewinding = True
         self._rewind_time = 0.0
         self._rewind_dwell_start = start
         self._rewind_charge_start = max(0.0, float(self.charge))
-        self._rewind_duration = max(
-            _REWIND_MIN_DURATION,
-            min(_REWIND_MAX_DURATION, start / _REWIND_SPEED),
+        self._rewind_duration = (
+            _REWIND_MIN_DURATION
+            + (_REWIND_DURATION - _REWIND_MIN_DURATION) * math.sqrt(ratio)
         )
-        if self._accretion_level > 0.001:
-            self._accretion_collapse = True
-            self._accretion_collapse_level = self._accretion_level
-            self._accretion_collapse_time = 0.0
-        if self._separation_level > 0.001:
-            self._separation_collapse = True
-            self._separation_collapse_level = self._separation_level
-            self._separation_collapse_time = 0.0
-        if self._singularity_level > 0.001:
-            self._singularity_collapse = True
-            self._singularity_collapse_level = self._singularity_level
-            self._singularity_collapse_time = 0.0
 
     def _rewind_progress(self):
         if not self._rewinding or self._rewind_duration <= 0.0:
@@ -1072,41 +1328,77 @@ class QuantumHoverWarp:
     def _virtual_dwell(self):
         if not self._rewinding:
             return max(0.0, float(self._dwell_time))
+        progress = self._rewind_progress()
+        eased = progress * progress * (3.0 - 2.0 * progress)
+        return max(0.0, self._rewind_dwell_start * (1.0 - eased))
+
+    def _stage_threshold_scale(self):
+        return (
+            _LENSING_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
+
+    def _stage_ramp_scale(self):
+        return (
+            _LENSING_STAGE_RAMP
+            * (_LENSING_SUBTLE_RAMP_SCALE if self._subtle else 1.0))
+
+    def _morph_stage_start(self):
+        """Dwell time at which the Stage 3 brain-to-accretion morph begins."""
+        return _MORPH_STAGE_START * self._stage_threshold_scale()
+
+    def _lensing_effects_duration(self):
+        """Dwell time at which all three lensing effects (QDL/GDL/QGDL) complete."""
+        return (
+            max(_QGDL_TIER_THRESHOLDS) * self._stage_threshold_scale()
+            + self._stage_ramp_scale())
+
+    def _morph_stage_duration(self):
+        """Duration of the Stage 3 brain-to-accretion-disk slideshow."""
+        return _MORPH_STAGE_DURATION * self._stage_threshold_scale()
+
+    def _max_lensing_dwell(self):
+        """Return the dwell time at which the whole four-stage timeline is full."""
         return max(
-            0.0,
-            self._rewind_dwell_start * (1.0 - self._rewind_progress()),
+            self._lensing_effects_duration(),
+            self._morph_stage_start() + self._morph_stage_duration(),
         )
 
-    def _accretion_level_for_dwell(self, dwell):
-        threshold_scale = (
-            _ACCRETION_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-        ramp = _ACCRETION_STAGE_RAMP * (
-            _ACCRETION_SUBTLE_RAMP_SCALE if self._subtle else 1.0)
-        target = 0.0
-        previous = 0.0
-        for threshold, level in zip(
-                _ACCRETION_STAGE_TIMES, _ACCRETION_STAGE_LEVELS,
-                strict=True):
-            start = threshold * threshold_scale
-            if dwell >= start:
-                t = min(1.0, max(
-                    0.0, (dwell - start) / max(ramp, 1e-6)))
-                eased = t * t * (3.0 - 2.0 * t)
-                target = previous + (level - previous) * eased
-            previous = level
-        return target
+    def _effect_level_for_dwell(self, dwell, thresholds):
+        """Return artistic Energy level (0..1) for one lensing effect.
 
-    def _singularity_level_for_dwell(self, dwell):
-        scale = (
-            _ACCRETION_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-        start = _SINGULARITY_PHASE_START * scale
-        full = _SINGULARITY_FULL_TIME * scale
-        t = max(0.0, min(1.0, (dwell - start) / max(full - start, 1e-6)))
-        return t * t * (3.0 - 2.0 * t)
+        Each 3/7-second stage contributes an equal share of the effect's
+        total energy with a smoothstep ramp, so the final stage is complete
+        at the end of its 3/7-second window (3 seconds per effect).
+        """
+        if not thresholds:
+            return 0.0
+        scale = self._stage_threshold_scale()
+        ramp = max(1e-6, self._stage_ramp_scale())
+        level = 0.0
+        for threshold in thresholds:
+            start = threshold * scale
+            if dwell < start:
+                continue
+            u = min(1.0, max(0.0, (dwell - start) / ramp))
+            eased = u * u * (3.0 - 2.0 * u)
+            level += eased / float(len(thresholds))
+        level = max(0.0, min(1.0, level))
+        if level >= 1.0 - 1e-9:
+            level = 1.0
+        return level
+
+    def _tier_for_dwell(self, dwell, thresholds):
+        scale = self._stage_threshold_scale()
+        tier = 0
+        for threshold in thresholds:
+            if dwell >= threshold * scale:
+                tier += 1
+        return min(len(thresholds), tier)
 
     def _update_rewind_clock(self, active, dt):
         if active:
             if self._rewinding:
+                # Resume seamlessly from the current virtual dwell on re-entry.
+                self._dwell_time = self._virtual_dwell()
                 self._rewinding = False
                 self._rewind_time = 0.0
                 self._rewind_duration = 0.0
@@ -1129,11 +1421,18 @@ class QuantumHoverWarp:
         self._dwell_time = 0.0
         self._interaction_time = 0.0
         self.charge = 0.0
-        self.resonance_tier = 0
-        self.accretion_tier = 0
-        self._accretion_collapse = False
-        self._separation_collapse = False
-        self._singularity_collapse = False
+        self.qdl_tier = 0
+        self.gdl_tier = 0
+        self.qgdl_tier = 0
+        self._qdl_level = 0.0
+        self._gdl_level = 0.0
+        self._qgdl_level = 0.0
+        self._qdl_flash = 0.0
+        self._gdl_flash = 0.0
+        self._qgdl_flash = 0.0
+        self._lockin_flash = 0.0
+        self._lockin_triggered = False
+        self._spark_wake_cd = 0.0
 
     def _advance_charge(self, active, speed, dt):
         if active:
@@ -1240,19 +1539,18 @@ class QuantumHoverWarp:
         self._accel_burst_cd = max(0.0, self._accel_burst_cd - dt)
 
         if snapped:
-            self._pulses = []
-            self._pulse_timer = 0.0
-            self._emit_pulse(0.68)
+            if self._dwell_time <= 0.05:
+                self._pulses = []
+                self._pulse_timer = 0.0
+            self._emit_pulse(0.76)
 
         self._advance_hover_weight(active, dt)
 
         speed = math.hypot(self._well_vx, self._well_vy)
         self._advance_charge(active, speed, dt)
-        self._advance_resonance(active, dt)
-        self._advance_accretion(active, dt)
-        self._advance_separation(active, dt)
-        self._advance_singularity(active, dt)
+        self._advance_lensing_stages(active, dt)
         self._finish_rewind_frame()
+        self._advance_qgdl_fluid(dt, active)
         self._was_active = active
 
         if active or self.hw > 0.001:
@@ -1287,14 +1585,14 @@ class QuantumHoverWarp:
                 self._pulse_timer += dt * (
                     1.0 + min(2.2, speed * 0.85) + 0.9 * self.charge
                     + min(1.8, self._accel_strength * 1.6)
-                    + 0.65 * self._accretion_level)
+                    + 0.45 * self.gdl_level + 0.55 * self.qgdl_level)
                 if self._pulse_timer >= _PULSE_INTERVAL:
                     self._pulse_timer -= _PULSE_INTERVAL
                     strength = (
                         0.58 + 0.42 * min(1.0, speed * 0.60)
                         + 0.16 * self.charge
                         + 0.28 * self._accel_strength
-                        + 0.22 * self._accretion_level)
+                        + 0.20 * self.gdl_level + 0.24 * self.qgdl_level)
                     pulse_dir_x = 0.0
                     pulse_dir_y = 0.0
                     pulse_bias = 0.0
@@ -1315,6 +1613,8 @@ class QuantumHoverWarp:
                         self._accel_dir_x, self._accel_dir_y,
                         min(1.0, 0.45 + 0.55 * self._accel_strength))
                     self._accel_burst_cd = _ACCEL_BURST_COOLDOWN
+        if self._gdl_level > 0.001 or self._gdl_pockets:
+            self._update_gdl_pockets(dt)
 
         follow = CENTER_FOLLOW * max(0.0, min(1.0, self.hw * 1.25))
         self.center_x = self._well_x * (1.0 - follow) + self.com_x * follow
@@ -1324,81 +1624,140 @@ class QuantumHoverWarp:
             + self.turn_signal * 0.85))
         self._map_stamp += 1
 
-    def _advance_resonance(self, active, dt):
-        """Climb the dwell-driven orbital ladder and emit its wavefronts."""
+    def _stage_clock_speed(self):
+        """Return the active timeline speed multiplier (1.0 .. 1.35)."""
+        if not self._was_active:
+            return 1.0
+        motion = max(0.0, min(1.0, float(self._motion_strength)))
+        accel = max(0.0, min(1.0, float(self._accel_strength)))
+        boost = (
+            _STAGE_MOTION_BOOST * motion
+            + _STAGE_ACCEL_BOOST * accel)
+        return max(1.0, min(_STAGE_SPEED_MAX, 1.0 + boost))
+
+    def _advance_lensing_stages(self, active, dt):
+        """Advance the three three-second QDL / GDL / QGDL timeline stages.
+
+        The internal Energy tiers are compressed into 3 seconds per effect:
+        QDL occupies 0-3s, GDL 3-6s (holding QDL at full), and QGDL 6-9s
+        (holding QDL and GDL at full).  The remaining 9-12s is Stage 4, the
+        brain-to-accretion-disk slideshow, during which all three lensing
+        levels stay at full strength.  Pointer motion accelerates the active
+        stage clock up to 1.35x.  Leaving rewinds the same clock so every
+        effect unwinds in reverse.
+        """
         leaving = self._was_active and not active
         if active:
-            self._dwell_time += dt
-            threshold_scale = (
-                _ORBITAL_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-            target_tier = 0
-            for threshold in _ORBITAL_TIER_THRESHOLDS:
-                if self._dwell_time >= threshold * threshold_scale:
-                    target_tier += 1
-            while self.resonance_tier < target_tier:
-                self.resonance_tier += 1
-                self._excite_orbital(self.resonance_tier)
-                tier_strength = 0.96 + 0.18 * self.resonance_tier
-                self._emit_pulse(tier_strength)
-                self._orbital_flash = 1.0
-        elif self._rewinding:
-            if leaving and self.resonance_tier > 0:
-                collapse = (
-                    (0.88 + 0.22 * self.resonance_tier)
-                    * (0.70 + 0.30 * self.resonance_level))
-                self._emit_pulse(collapse)
-                self._orbital_flash = max(self._orbital_flash, 0.90)
-            dwell = self._virtual_dwell()
-            self._dwell_time = dwell
-            threshold_scale = (
-                _ORBITAL_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-            target_tier = 0
-            for threshold in _ORBITAL_TIER_THRESHOLDS:
-                if dwell >= threshold * threshold_scale:
-                    target_tier += 1
-            self.resonance_tier = min(self.resonance_tier, target_tier)
-        else:
-            if leaving and self.resonance_tier > 0:
-                collapse = (
-                    (0.88 + 0.22 * self.resonance_tier)
-                    * (0.70 + 0.30 * self.resonance_level))
-                self._emit_pulse(collapse)
-                self._orbital_flash = max(self._orbital_flash, 0.90)
-            self._dwell_time = 0.0
-            self.resonance_tier = 0
+            step = dt * self._stage_clock_speed()
+            self._dwell_time = min(
+                self._dwell_time + step, self._max_lensing_dwell())
 
-        target = self.resonance_tier / float(len(_ORBITAL_TIER_THRESHOLDS))
-        rate = (
-            _ORBITAL_ATTACK_RATE
-            if target > self._resonance_level
-            else _ORBITAL_RELEASE_RATE)
-        self._resonance_level += (
-            (target - self._resonance_level)
-            * (1.0 - math.exp(-dt * rate)))
-        if abs(self._resonance_level - target) < 0.0005:
-            self._resonance_level = target
-        self._orbital_flash *= math.exp(-dt * _ORBITAL_FLASH_DECAY)
-        if self._orbital_flash < 0.001:
-            self._orbital_flash = 0.0
+        if active or self._rewinding:
+            dwell = (
+                self._dwell_time if active else self._virtual_dwell())
+            if self._rewinding:
+                self._dwell_time = dwell
+
+            qdl_target = self._tier_for_dwell(
+                dwell, _QDL_TIER_THRESHOLDS)
+            gdl_target = self._tier_for_dwell(
+                dwell, _GDL_TIER_THRESHOLDS)
+            qgdl_target = self._tier_for_dwell(
+                dwell, _QGDL_TIER_THRESHOLDS)
+
+            if active:
+                while self.qdl_tier < qdl_target:
+                    self.qdl_tier += 1
+                    self._excite_orbital(self.qdl_tier)
+                    self._emit_pulse(0.96 + 0.18 * self.qdl_tier)
+                    self._qdl_flash = 1.0
+                while self.gdl_tier < gdl_target:
+                    self.gdl_tier += 1
+                    # Act 1 -> Act 2 beat: stronger condensation wave on GDL ignition.
+                    pulse_gain = (
+                        1.38 if self.gdl_tier == 1
+                        else 1.05 + 0.16 * self.gdl_tier)
+                    self._emit_pulse(pulse_gain)
+                    self._gdl_flash = 1.0
+                while self.qgdl_tier < qgdl_target:
+                    self.qgdl_tier += 1
+                    self._emit_pulse(1.18 + 0.18 * self.qgdl_tier)
+                    self._qgdl_flash = 1.0
+            else:
+                if leaving:
+                    if self.qdl_tier > 0:
+                        collapse = (
+                            (0.88 + 0.22 * self.qdl_tier)
+                            * (0.70 + 0.30 * self._qdl_level))
+                        self._emit_pulse(collapse)
+                        self._qdl_flash = max(self._qdl_flash, 0.90)
+                    if self.gdl_tier > 0:
+                        self._emit_pulse(
+                            1.05 + 0.16 * self.gdl_tier)
+                        self._gdl_flash = max(self._gdl_flash, 0.90)
+                    if self.qgdl_tier > 0:
+                        self._emit_pulse(
+                            1.18 + 0.18 * self.qgdl_tier)
+                        self._qgdl_flash = max(self._qgdl_flash, 0.90)
+                self.qdl_tier = min(self.qdl_tier, qdl_target)
+                self.gdl_tier = min(self.gdl_tier, gdl_target)
+                self.qgdl_tier = min(self.qgdl_tier, qgdl_target)
+
+            self._qdl_level = self._effect_level_for_dwell(
+                dwell, _QDL_TIER_THRESHOLDS)
+            self._gdl_level = self._effect_level_for_dwell(
+                dwell, _GDL_TIER_THRESHOLDS)
+            self._qgdl_level = self._effect_level_for_dwell(
+                dwell, _QGDL_TIER_THRESHOLDS)
+        else:
+            self._dwell_time = 0.0
+            self.qdl_tier = 0
+            self.gdl_tier = 0
+            self.qgdl_tier = 0
+            self._qdl_level = 0.0
+            self._gdl_level = 0.0
+            self._qgdl_level = 0.0
+
+        self._qdl_flash *= math.exp(-dt * _QDL_FLASH_DECAY)
+        if self._qdl_flash < 0.001:
+            self._qdl_flash = 0.0
+        self._gdl_flash *= math.exp(-dt * _GDL_FLASH_DECAY)
+        if self._gdl_flash < 0.001:
+            self._gdl_flash = 0.0
+        self._qgdl_flash *= math.exp(-dt * _QGDL_FLASH_DECAY)
+        if self._qgdl_flash < 0.001:
+            self._qgdl_flash = 0.0
+        mp = self.morph_progress
+        if active and mp >= 0.995 and not self._lockin_triggered:
+            # Stage 3 -> Stage 4 lock-in signature beat.
+            self._lockin_triggered = True
+            self._lockin_flash = 1.0
+            self._emit_pulse(1.42)
+        elif mp < 0.85:
+            self._lockin_triggered = False
+        self._lockin_flash *= math.exp(-dt * _LOCKIN_FLASH_DECAY)
+        if self._lockin_flash < 0.001:
+            self._lockin_flash = 0.0
 
     def _advance_hover_weight(self, active, dt):
-        """Spring the hover weight and manage idle reset timing.
-
-        While an accretion disk is collapsing, keep a decaying lens floor so
-        the quantum warp stays on the disk until it has converged back into
-        the brain glyph.
-        """
+        """Spring the hover weight and manage idle reset timing."""
         if active:
             target = 1.0
         elif self._rewinding:
             energy = max(
-                self._accretion_level,
-                self._separation_level,
-                self._singularity_level,
+                self._qdl_level,
+                self._gdl_level,
+                self._qgdl_level,
             )
             target = min(0.92, 0.92 * energy)
-        elif self._accretion_level > 0.0:
-            target = min(0.92, 0.92 * self._accretion_level)
+        elif max(self._qdl_level, self._gdl_level, self._qgdl_level) > 0.0:
+            target = min(
+                0.92,
+                0.92 * max(
+                    self._qdl_level,
+                    self._gdl_level,
+                    self._qgdl_level),
+            )
         else:
             target = 0.0
         omega = _HW_ATTACK_OMEGA if active else _HW_RELEASE_OMEGA
@@ -1427,7 +1786,10 @@ class QuantumHoverWarp:
         if not active:
             self._idle_time += dt
             if (self._idle_time > _IDLE_RESET_S and self.hw < 0.035
-                    and self._accretion_level <= 0.0
+                    and max(
+                        self._qdl_level,
+                        self._gdl_level,
+                        self._qgdl_level) <= 0.0
                     and not self._rewinding
                     and not self._reset_done):
                 self._snap_to_rest()
@@ -1436,260 +1798,15 @@ class QuantumHoverWarp:
             self._idle_time = 0.0
             self._reset_done = False
 
-    def _advance_accretion(self, active, dt):
-        """Extend the energy ramp into the long-dwell accretion-disk form.
-
-        Each accretion scale ramps smoothly; on release the same virtual
-        interaction clock runs backwards so the higher scales unwind first
-        instead of collapsing every level at once.
-        """
-        threshold_scale = (
-            _ACCRETION_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-        leaving = self._was_active and not active
-        if active:
-            self._accretion_collapse = False
-            self._accretion_collapse_time = 0.0
-            self._accretion_collapse_level = 0.0
-            target_tier = 0
-            for threshold in _ACCRETION_STAGE_TIMES:
-                if self._dwell_time >= threshold * threshold_scale:
-                    target_tier += 1
-            while self.accretion_tier < target_tier:
-                self.accretion_tier += 1
-                self._accretion_flash = 1.0
-                self._emit_pulse(
-                    1.25 + 0.22 * self.accretion_tier)
-            target = self._accretion_level_for_dwell(self._dwell_time)
-            if target >= self._accretion_level:
-                self._accretion_level = target
-            else:
-                # Re-entering during a collapse, or a policy change, eases the
-                # level down rather than snapping.
-                self._accretion_level = max(
-                    0.0,
-                    self._accretion_level - dt / _ACCRETION_COLLAPSE_DURATION,
-                )
-        elif self._rewinding:
-            if leaving and self._accretion_level > 0.0:
-                self._accretion_collapse = True
-                self._accretion_collapse_time = 0.0
-                self._accretion_collapse_level = self._accretion_level
-            dwell = self._virtual_dwell()
-            target = self._accretion_level_for_dwell(dwell)
-            self._accretion_level = target
-            target_tier = 0
-            for threshold in _ACCRETION_STAGE_TIMES:
-                if dwell >= threshold * threshold_scale:
-                    target_tier += 1
-            self.accretion_tier = min(self.accretion_tier, target_tier)
-            if self._accretion_collapse:
-                self._accretion_collapse_time = self._rewind_time
-                if target <= 0.0005:
-                    self._accretion_collapse_time = 0.0
-                    self._accretion_collapse_level = 0.0
-                    self._accretion_level = 0.0
-                    self._accretion_collapse = False
-        else:
-            if leaving and self._accretion_level > 0.0:
-                self._accretion_collapse = True
-                self._accretion_collapse_time = 0.0
-                self._accretion_collapse_level = self._accretion_level
-                self.accretion_tier = 0
-            if self._accretion_collapse:
-                self._accretion_collapse_time = min(
-                    _ACCRETION_COLLAPSE_DURATION,
-                    self._accretion_collapse_time + dt,
-                )
-                t = (
-                    self._accretion_collapse_time
-                    / _ACCRETION_COLLAPSE_DURATION
-                )
-                ease = t * t * (3.0 - 2.0 * t)
-                self._accretion_level = (
-                    self._accretion_collapse_level * (1.0 - ease))
-                if self._accretion_collapse_time >= _ACCRETION_COLLAPSE_DURATION:
-                    self._accretion_level = 0.0
-                    self._accretion_collapse = False
-                    self._accretion_collapse_level = 0.0
-        self._accretion_flash *= math.exp(-dt * _ACCRETION_FLASH_DECAY)
-        if self._accretion_flash < 0.001:
-            self._accretion_flash = 0.0
-        if active or self._accretion_level > 0.0 or self._rewinding:
-            self._advance_disk_motion(dt)
-
-    def _advance_separation(self, active, dt):
-        """Open the geometric pinch-offs after the final energy tier."""
-        leaving = self._was_active and not active
-        if active:
-            target = (
-                1.0 if self.resonance_tier >= _SEPARATION_TIER else 0.0)
-            rate = (
-                _SEPARATION_ATTACK_RATE
-                if target > self._separation_level
-                else _SEPARATION_RELEASE_RATE)
-            self._separation_level += (
-                (target - self._separation_level)
-                * (1.0 - math.exp(-dt * rate)))
-            if abs(self._separation_level - target) < 0.0005:
-                self._separation_level = target
-            self._separation_collapse = False
-            self._separation_collapse_time = 0.0
-            self._separation_collapse_level = 0.0
-            return
-
-        if self._rewinding:
-            if leaving and self._separation_level > 0.001:
-                self._separation_collapse = True
-                self._separation_collapse_level = self._separation_level
-                self._separation_collapse_time = 0.0
-            dwell = self._virtual_dwell()
-            scale = (
-                _ORBITAL_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-            threshold = _ORBITAL_TIER_THRESHOLDS[-1] * scale
-            if dwell > threshold:
-                target = 1.0 - math.exp(
-                    -_SEPARATION_ATTACK_RATE * (dwell - threshold))
-            else:
-                target = 0.0
-            self._separation_level = max(0.0, min(1.0, target))
-            if self._separation_collapse:
-                self._separation_collapse_time = self._rewind_time
-                if self._separation_level <= 0.0005:
-                    self._separation_level = 0.0
-                    self._separation_collapse = False
-                    self._separation_collapse_level = 0.0
-            return
-
-        if leaving and self._separation_level > 0.001:
-            self._separation_collapse = True
-            self._separation_collapse_level = self._separation_level
-            self._separation_collapse_time = 0.0
-
-        if self._separation_collapse:
-            collapsible = bool(
-                self._accretion_collapse
-                or self._accretion_collapse_level > 0.0
-                or self._accretion_level > 0.001)
-            duration = (
-                _ACCRETION_COLLAPSE_DURATION
-                if collapsible else _SEPARATION_RELEASE_DURATION)
-            self._separation_collapse_time = min(
-                duration, self._separation_collapse_time + dt)
-            t = self._separation_collapse_time / max(duration, 1e-6)
-            ease = t * t * (3.0 - 2.0 * t)
-            self._separation_level = (
-                self._separation_collapse_level * (1.0 - ease))
-            if self._separation_collapse_time >= duration:
-                self._separation_level = 0.0
-                self._separation_collapse = False
-                self._separation_collapse_level = 0.0
-        else:
-            self._separation_level *= math.exp(
-                -dt * _SEPARATION_RELEASE_RATE)
-            if self._separation_level < 0.0005:
-                self._separation_level = 0.0
-
-    def _advance_singularity(self, active, dt):
-        """Ramp the Energy III singularity lens after the gravity handoff."""
-        leaving = self._was_active and not active
-        if active:
-            target = self._singularity_level_for_dwell(self._dwell_time)
-            if target >= self._singularity_level:
-                self._singularity_level = target
-            else:
-                self._singularity_level += (
-                    (target - self._singularity_level)
-                    * (1.0 - math.exp(-dt * 1.5)))
-            self._singularity_collapse = False
-            self._singularity_collapse_time = 0.0
-            self._singularity_collapse_level = 0.0
-            return
-
-        if self._rewinding:
-            if leaving and self._singularity_level > 0.001:
-                self._singularity_collapse = True
-                self._singularity_collapse_level = self._singularity_level
-                self._singularity_collapse_time = 0.0
-            target = self._singularity_level_for_dwell(self._virtual_dwell())
-            self._singularity_level = target
-            if self._singularity_collapse:
-                self._singularity_collapse_time = self._rewind_time
-                if self._singularity_level <= 0.0005:
-                    self._singularity_level = 0.0
-                    self._singularity_collapse = False
-                    self._singularity_collapse_level = 0.0
-            return
-
-        if leaving and self._singularity_level > 0.001:
-            self._singularity_collapse = True
-            self._singularity_collapse_level = self._singularity_level
-            self._singularity_collapse_time = 0.0
-        if self._singularity_collapse:
-            collapsible = bool(
-                self._accretion_collapse
-                or self._accretion_collapse_level > 0.0
-                or self._accretion_level > 0.001)
-            duration = (
-                _ACCRETION_COLLAPSE_DURATION
-                if collapsible else _SEPARATION_RELEASE_DURATION)
-            self._singularity_collapse_time = min(
-                duration, self._singularity_collapse_time + dt)
-            t = self._singularity_collapse_time / max(duration, 1e-6)
-            ease = t * t * (3.0 - 2.0 * t)
-            self._singularity_level = (
-                self._singularity_collapse_level * (1.0 - ease))
-            if self._singularity_collapse_time >= duration:
-                self._singularity_level = 0.0
-                self._singularity_collapse = False
-                self._singularity_collapse_level = 0.0
-        else:
-            self._singularity_level *= math.exp(-dt * 1.2)
-            if self._singularity_level < 0.0005:
-                self._singularity_level = 0.0
-
-    def _advance_disk_motion(self, dt):
-        """Evolve accretion-disk tilt, roll and beaming from the pointer."""
-        breath = math.sin(
-            self._sim_time * _ACCRETION_TILT_BREATH_RATE + 0.4)
-        bias_y = max(-1.0, min(1.0, self._well_y / 0.60))
-        target_tilt = (
-            _ACCRETION_TILT_BASE
-            + _ACCRETION_TILT_BREATH * breath
-            + _ACCRETION_TILT_POINTER * bias_y
-            + _ACCRETION_TILT_MOTION_Y * self._motion_y
-            + _ACCRETION_TILT_ACCEL_Y * self._accel_y
-        )
-        target_tilt = max(_ACCRETION_TILT_MIN, min(1.0, target_tilt))
-        self._disk_tilt += (
-            (target_tilt - self._disk_tilt)
-            * (1.0 - math.exp(-dt * _ACCRETION_TILT_SMOOTH)))
-
-        bias_x = max(-1.0, min(1.0, self._well_x / 0.60))
-        target_roll = (
-            _ACCRETION_ROLL_POINTER * bias_x
-            + _ACCRETION_ROLL_TURN * self.turn_signal
-        )
-        self._disk_roll += (
-            (target_roll - self._disk_roll)
-            * (1.0 - math.exp(-dt * _ACCRETION_ROLL_SMOOTH)))
-
-        target_beam = (
-            _ACCRETION_BEAM_MOTION_X * self._motion_x
-            + 0.15 * self.turn_signal
-        )
-        self._disk_beam += (
-            (target_beam - self._disk_beam)
-            * (1.0 - math.exp(-dt * _ACCRETION_BEAM_SMOOTH)))
-
     def _excite_orbital(self, tier):
-        """Inject a normalized orbital-angular-momentum wavepacket."""
-        index = max(0, min(len(_ORBITAL_MODES) - 1, int(tier) - 1))
-        mode = _ORBITAL_MODES[index]
+        """Inject one QDL Energy stage's orbital wavepacket."""
+        index = max(0, min(len(_QDL_MODES) - 1, int(tier) - 1))
+        mode = _QDL_MODES[index]
         order = abs(mode)
         chirality = 1.0 if mode >= 0 else -1.0
         dx = self._x - self._well_x
         dy = self._y - self._well_y
-        sigma = _ORBITAL_SIGMA
+        sigma = _QDL_SIGMA
         z = (dx + 1j * dy) / sigma
         if chirality < 0.0:
             z = np.conj(z)
@@ -1701,8 +1818,8 @@ class QuantumHoverWarp:
         if norm <= 1e-30:
             return
         gain = (
-            _ORBITAL_INJECT_GAIN * self._scale
-            * _ORBITAL_TIER_GAIN[index])
+            _QDL_INJECT_GAIN * self._scale
+            * _QDL_TIER_GAIN[index])
         psi = self._psi + wavepacket * (gain / norm)
         psi_norm = float(np.sum(np.abs(psi) ** 2) * (_H * _H))
         if psi_norm > 1e-30:
@@ -1910,6 +2027,50 @@ class QuantumHoverWarp:
         self._curvature_s = np.clip(
             lap * curv_scale, -1.5, 1.5).astype(np.float32)
 
+        # Second-order wave acceleration: temporal second derivative of the
+        # smoothed probability density, blended with spatial density
+        # curvature.  Local crests of this field become the pockets of
+        # gravitational lensing once GDL stages are active.
+        previous = self._rho_prev
+        dt_compute = self._sim_time - self._last_compute_time
+        if previous is not None and dt_compute > 1e-5:
+            rho_vel = (rho_s - previous) / dt_compute
+            rho_accel = (rho_vel - self._rho_vel) / dt_compute
+            accel_s = _smooth_grid(np.clip(rho_accel, -1e4, 1e4))
+            blend = 1.0 - math.exp(-dt_compute * 14.0)
+            self._rho_accel += (accel_s - self._rho_accel) * blend
+            vel_blend = 1.0 - math.exp(-dt_compute * 9.0)
+            self._rho_vel += (rho_vel - self._rho_vel) * vel_blend
+        elif previous is not None:
+            self._rho_accel *= 0.92
+        self._rho_prev = rho_s.copy()
+        self._last_compute_time = self._sim_time
+
+        curv_energy = _smooth_grid(np.abs(lap))
+        time_energy = _smooth_grid(np.abs(self._rho_accel))
+        curv_norm = _soft_normalize_field(curv_energy)
+        time_norm = _soft_normalize_field(time_energy)
+        wave_accel = (
+            (1.0 - _GDL_ACCEL_TIME_WEIGHT) * curv_norm
+            + _GDL_ACCEL_TIME_WEIGHT * time_norm
+        )
+        wave_accel = _smooth_grid(wave_accel)
+        support = rho_s / max(float(rho_s.max()), 1e-9)
+        wave_accel *= 0.35 + 0.65 * np.sqrt(
+            np.clip(support / 0.25, 0.0, 1.0))
+        field = np.clip(wave_accel, 0.0, 1.0).astype(np.float32)
+        previous_field = self._wave_accel_field
+        if (previous_field is not None
+                and float(previous_field.max()) > 1e-6
+                and dt_compute > 1e-5):
+            field_blend = 1.0 - math.exp(
+                -dt_compute * _GDL_ACCEL_FIELD_SMOOTH)
+            field = (
+                previous_field * (1.0 - field_blend)
+                + field * field_blend
+            ).astype(np.float32)
+        self._wave_accel_field = field
+
         self._rho = rho
         self._rho_s = rho_s
         self._flow_x = flow_x
@@ -1921,6 +2082,244 @@ class QuantumHoverWarp:
         self.energy = kinetic + potential
         self.lz = lz
         self.spin = math.tanh(lz / _SPIN_SCALE)
+
+    def _advance_qgdl_fluid(self, dt, active):
+        """Drive the incompressible Schrödinger flow for Stage 4 accretion smoke.
+
+        The fluid activates only once Stage 4 begins (after the Stage 3 morph
+        forms the accretion disk), seeding from live gravitational lensing
+        pockets and propagating smoke outward via the Schrödinger wave equation.
+        """
+        if not self.available or not SchrodingerFluid.available:
+            return
+        if self._qgdl_level <= 0.001 and self.qgdl_tier <= 0:
+            if self._fluid is not None:
+                self._fluid = None
+            self._fluid_seen_tier = 0
+            return
+        if self._fluid is None:
+            self._fluid = SchrodingerFluid()
+            self._fluid_seen_tier = 0
+            self._fluid_sim_time = float(self._sim_time)
+            self._fluid_step_acc = 0.0
+        fluid = self._fluid
+        if self._gdl_pockets and self._qgdl_level > 0.001:
+            fluid.seed_from_pockets(
+                self._gdl_pockets, dt,
+                strength=0.32 * self._scale * self.qgdl_level)
+        if self.qgdl_tier > self._fluid_seen_tier:
+            for tier in range(
+                    self._fluid_seen_tier + 1, self.qgdl_tier + 1):
+                kick_strength = (
+                    _QGDL_FLUID_STAGE_GAIN * self._scale
+                    * max(0.28, self.qgdl_level))
+                fluid.stage_kick(
+                    tier, float(self._well_x), float(self._well_y),
+                    strength=kick_strength)
+        self._fluid_seen_tier = self.qgdl_tier
+        crystal = self._stage4_crystallize()
+        if active and self._qgdl_level > 0.001:
+            fluid.drive(
+                dt, float(self._well_x), float(self._well_y),
+                strength=(
+                    _QGDL_FLUID_DRIVE * self._scale
+                    * (0.35 + 0.65 * self.qgdl_level)
+                    * (1.0 - 0.30 * crystal)))
+        if self._qgdl_level > 0.001:
+            fluid.outward_wave_drive(
+                dt,
+                strength=(
+                    max(0.35, crystal) * self._scale
+                    * max(0.3, self.qgdl_level)))
+        self._fluid_step_acc += dt
+        if self._fluid_step_acc >= _QGDL_FLUID_STEP_INTERVAL:
+            step_dt = self._fluid_step_acc
+            self._fluid_step_acc = 0.0
+            fluid.step(step_dt)
+            self._fluid_sim_time = float(self._sim_time)
+
+    def _fluid_coherence_mask(self, width, height):
+        fluid = self._fluid
+        if fluid is None:
+            return None
+        if (self._fluid_sim_time is None
+                or abs(float(self._sim_time)
+                       - float(self._fluid_sim_time)) > 0.25):
+            return None
+        return fluid.coherence_mask(width, height)
+
+    def _update_gdl_pockets(self, dt):
+        """Condense/decay elliptical lens pockets on wave-acceleration crests."""
+        if np is None:
+            return
+        gdl = self.gdl_level
+        if gdl <= 0.001:
+            if self._gdl_pockets:
+                self._gdl_pockets = []
+            self._gdl_seen_tier = self.gdl_tier
+            return
+        field = self._wave_accel_field
+        if field is None or field.size == 0:
+            self._gdl_pockets = []
+            return
+
+        # Elliptical glyph-coverage envelope with a soft edge fade so pockets
+        # condense over the silhouette rather than in the empty buffer corners.
+        rx = _GDL_POCKET_RX
+        ry = _GDL_POCKET_RY
+        radial = np.sqrt((self._x / rx) ** 2 + (self._y / ry) ** 2)
+        edge = np.clip(
+            (1.0 - radial) / _GDL_POCKET_EDGE_FADE, 0.0, 1.0)
+        falloff = edge * edge * (3.0 - 2.0 * edge)
+        floor = _GDL_POCKET_SCORE_FLOOR
+        selection = np.where(
+            (radial <= 1.0) & (field >= _GDL_POCKET_THRESHOLD),
+            field * (floor + (1.0 - floor) * falloff),
+            0.0,
+        ).astype(np.float32)
+
+        count = max(
+            2,
+            min(
+                _GDL_POCKET_MAX,
+                2 + int(round((_GDL_POCKET_MAX - 2) * gdl)),
+            ),
+        )
+        min_sep_sq = _GDL_POCKET_MIN_SEP ** 2
+        pool = selection.copy()
+        candidates = []
+        for _ in range(count):
+            index = int(np.argmax(pool))
+            iy, ix = divmod(index, GRID_N)
+            if float(pool[iy, ix]) <= 1e-5:
+                break
+            x = float(-1.0 + (ix + 0.5) * _H)
+            y = float(-1.0 + (iy + 0.5) * _H)
+            activity = float(field[iy, ix])
+            gx = float(
+                field[iy, min(GRID_N - 1, ix + 1)]
+                - field[iy, max(0, ix - 1)])
+            gy = float(
+                field[min(GRID_N - 1, iy + 1), ix]
+                - field[max(0, iy - 1), ix])
+            norm = math.hypot(gx, gy)
+            if norm > 1e-6:
+                axis_x = gx / norm
+                axis_y = gy / norm
+            else:
+                radius = math.hypot(x / rx, y / ry)
+                axis_x = x / max(radius, 1e-6) if radius > 1e-6 else 1.0
+                axis_y = y / max(radius, 1e-6) if radius > 1e-6 else 0.0
+            candidates.append((x, y, activity, axis_x, axis_y))
+            # Hard exclusion keeps pockets from overlapping; the softer spread
+            # penalty encourages them to distribute across the glyph.
+            dx_grid = self._x - x
+            dy_grid = self._y - y
+            dist_sq = dx_grid * dx_grid + dy_grid * dy_grid
+            pool = np.where(dist_sq < min_sep_sq, 0.0, pool)
+            dist = np.sqrt(dist_sq)
+            spread = np.clip(
+                dist / max(1e-6, _GDL_POCKET_SPREAD), 0.0, 1.0)
+            pool *= floor + (1.0 - floor) * spread
+            pool = pool.astype(np.float32)
+
+        if self.gdl_tier > self._gdl_seen_tier:
+            for pocket in self._gdl_pockets:
+                pocket.flash = max(pocket.flash, 0.85)
+        self._gdl_seen_tier = self.gdl_tier
+
+        step = max(0.0, min(0.1, float(dt)))
+        target_blend = 1.0 - math.exp(-step * 6.0)
+        spring = _GDL_POCKET_SPRING
+        damping = _GDL_POCKET_DAMPING
+        used = set()
+        updated = []
+        for pocket in self._gdl_pockets:
+            best_index = -1
+            best_distance = _GDL_POCKET_MATCH_DIST ** 2
+            for index, candidate in enumerate(candidates):
+                if index in used:
+                    continue
+                dx = candidate[0] - pocket.x
+                dy = candidate[1] - pocket.y
+                distance = dx * dx + dy * dy
+                if distance < best_distance:
+                    best_distance = distance
+                    best_index = index
+            if best_index >= 0:
+                used.add(best_index)
+                cx, cy, activity, axis_x, axis_y = candidates[best_index]
+                # Critically damped spring gives pockets inertia instead of
+                # snapping directly onto fast-moving acceleration crests.
+                ax_acc = (
+                    (cx - pocket.x) * spring * spring
+                    - pocket.vx * 2.0 * spring * damping)
+                ay_acc = (
+                    (cy - pocket.y) * spring * spring
+                    - pocket.vy * 2.0 * spring * damping)
+                pocket.vx += ax_acc * step
+                pocket.vy += ay_acc * step
+                speed = math.hypot(pocket.vx, pocket.vy)
+                if speed > _GDL_POCKET_MAX_SPEED:
+                    limit = _GDL_POCKET_MAX_SPEED / max(speed, 1e-6)
+                    pocket.vx *= limit
+                    pocket.vy *= limit
+                pocket.x += pocket.vx * step
+                pocket.y += pocket.vy * step
+                # Let the Bohmian probability current carry each pocket a
+                # little with the wave flow as well.
+                flow_x = self._sample(
+                    self._flow_x_sat, pocket.x, pocket.y)
+                flow_y = self._sample(
+                    self._flow_y_sat, pocket.x, pocket.y)
+                pocket.x += flow_x * step * _GDL_POCKET_FLOW_DRIFT
+                pocket.y += flow_y * step * _GDL_POCKET_FLOW_DRIFT
+                ux = pocket.x / rx
+                uy = pocket.y / ry
+                radius = math.hypot(ux, uy)
+                if radius > 1.0:
+                    pocket.x /= radius
+                    pocket.y /= radius
+                pocket.activity += (activity - pocket.activity) * target_blend
+                ax = pocket.axis_x + (axis_x - pocket.axis_x) * target_blend
+                ay = pocket.axis_y + (axis_y - pocket.axis_y) * target_blend
+                norm = math.hypot(ax, ay)
+                if norm > 1e-6:
+                    pocket.axis_x = ax / norm
+                    pocket.axis_y = ay / norm
+                target = 0.55 + 0.45 * pocket.activity
+                pocket.strength += (target - pocket.strength) * target_blend
+                pocket.flash *= math.exp(
+                    -step * _GDL_POCKET_FLASH_DECAY)
+                pocket.life = 1.0
+                updated.append(pocket)
+            else:
+                pocket.life -= step * _GDL_POCKET_DECAY
+                if pocket.life > 0.0:
+                    decay = max(0.0, 1.0 - step * 3.0)
+                    pocket.strength *= decay
+                    pocket.vx *= decay
+                    pocket.vy *= decay
+                    pocket.flash *= math.exp(
+                        -step * _GDL_POCKET_FLASH_DECAY)
+                    updated.append(pocket)
+        for index, candidate in enumerate(candidates):
+            if index in used:
+                continue
+            if len(updated) >= count:
+                break
+            cx, cy, activity, axis_x, axis_y = candidate
+            mass_ratio = 1.12 if len(updated) == 0 else 0.84
+            size = (
+                _GDL_POCKET_SIZE_MIN + _GDL_POCKET_SIZE_SPAN * (
+                    0.5 + 0.5 * math.sin(cx * 17.3 + cy * 29.1 + 0.7))
+            ) * mass_ratio
+            updated.append(_LensPocket(
+                cx, cy, activity, axis_x, axis_y,
+                strength=0.55 + 0.45 * activity,
+                size=size, flash=1.0,
+            ))
+        self._gdl_pockets = updated
 
     def _sample(self, values, x, y):
         """Bilinearly sample a grid array at world coordinates (x, y)."""
@@ -2003,27 +2402,34 @@ class QuantumHoverWarp:
 
             hw = float(self.hw)
             scale = self._scale
+            qdl = self.qdl_level
+            qdl_flash = self.qdl_flash
+            relief = _smoothstep(
+                _MAP_RELIEF_START, _MAP_RELIEF_FULL, qdl)
+            relief_factor = 1.0 - _MAP_RELIEF_MAX * relief
+            final_relief = _smoothstep(0.05, 0.50, self.qgdl_level)
+            final_factor = 1.0 - 0.78 * final_relief
+            flow_factor = 1.0 - 0.58 * final_relief
+            map_factor = relief_factor * final_factor
             intensity = (
                 _ENERGY_MAP_BASELINE
                 + (_ENERGY_MAP_CEILING - _ENERGY_MAP_BASELINE)
                 * self.charge
-                + 0.18 * self._accretion_level
-                + _ACCRETION_QUANTUM_BOOST
-                * self._accretion_level * self._accretion_level
-                + _SEPARATION_QUANTUM_BOOST * self._separation_level
-                + _SINGULARITY_QUANTUM_BOOST * self._singularity_level)
-            power = WARP_POWER * scale * hw * intensity
+                + 0.10 * self.gdl_level
+                + _GDL_QUANTUM_BOOST
+                * self.gdl_level * self.gdl_level
+                + 0.18 * self.qgdl_level)
+            power = WARP_POWER * scale * hw * intensity * flow_factor
             radius = WARP_RADIUS
-            quantum = QUANTUM_COUPLING * scale * intensity
-            resonance = self.resonance_level
-            resonance_flash = self.orbital_flash
-            dens_boost = 1.0 + 0.90 * resonance + 0.40 * resonance_flash
-            curv_boost = 1.0 + 0.75 * resonance + 0.40 * resonance_flash
-            shear_boost = 1.0 + 0.75 * resonance + 0.35 * resonance_flash
+            quantum = (
+                QUANTUM_COUPLING * scale * intensity * map_factor)
+            dens_boost = 1.0 + 0.90 * qdl + 0.40 * qdl_flash
+            curv_boost = 1.0 + 0.75 * qdl + 0.40 * qdl_flash
+            shear_boost = 1.0 + 0.75 * qdl + 0.35 * qdl_flash
             shear_gain = (
                 0.085 * BOHMIAN_SHEAR * scale * hw * intensity
-                * shear_boost)
-            twist_gain = TWIST_GAIN * scale * intensity
+                * shear_boost * map_factor)
+            twist_gain = TWIST_GAIN * scale * intensity * map_factor
 
             rc_x = qx - float(self.center_x)
             rc_y = qy - float(self.center_y)
@@ -2050,6 +2456,7 @@ class QuantumHoverWarp:
             dens *= dens_boost
             k += dens
             curv *= CURVATURE_COUPLING * scale * intensity * hw
+            curv *= map_factor
             curv *= env
             curv *= curv_boost
             k -= curv
@@ -2086,7 +2493,8 @@ class QuantumHoverWarp:
                 along = rc_x * vdir_x + rc_y * vdir_y
                 perp = -rc_x * vdir_y + rc_y * vdir_x
                 drive = (
-                    self._motion_strength * hw * intensity * env)
+                    self._motion_strength * hw * intensity * env
+                    * flow_factor)
                 stretch = _MOTION_STRETCH * drive
                 squeeze = _MOTION_SQUEEZE * drive
                 drag = _MOTION_DRAG * drive
@@ -2105,7 +2513,8 @@ class QuantumHoverWarp:
                 adir_y = self._accel_dir_y
                 along_a = rc_x * adir_x + rc_y * adir_y
                 drive_a = (
-                    self._accel_strength * hw * intensity * env)
+                    self._accel_strength * hw * intensity * env
+                    * flow_factor)
                 kick = _ACCEL_WARP_KICK * drive_a
                 focus = _ACCEL_WARP_FOCUS * drive_a
                 offset = kick + along_a * focus
@@ -2114,7 +2523,9 @@ class QuantumHoverWarp:
 
             # Outgoing wavefront pulses ripple radially across the glyph.
             # Directional pulses are beamed along the gesture vector.
-            pulse_amp = _PULSE_DISPLACEMENT * hw * scale * intensity
+            pulse_amp = (
+                _PULSE_DISPLACEMENT * hw * scale * intensity
+                * flow_factor)
             if pulse_amp > 1e-5:
                 scratch = np.empty((mres, mres), dtype=np.float32)
                 for (px, py, born, strength,
@@ -2131,6 +2542,8 @@ class QuantumHoverWarp:
                         continue
                     front = _PULSE_SPEED * age
                     width = _PULSE_WIDTH * (1.0 + 0.45 * age)
+                    fade *= _smoothstep(
+                        _PULSE_EMIT_START, _PULSE_EMIT_FULL, front)
                     dxp = qx - float(px)
                     dyp = qy - float(py)
                     r = dxp * dxp + dyp * dyp
@@ -2172,31 +2585,279 @@ class QuantumHoverWarp:
                     np.multiply(dyp, wave, out=scratch)
                     src_y = src_y + scratch
 
-            # world -> normalized buffer coordinate (0 .. 1)
+            # QDL artistic wave-like motion: a traveling quantum wave ripple
+            # centered on the pointer whose wavelength shortens and whose
+            # amplitude deepens through the seven QDL Energy stages.
+            wave_amp = (
+                _QDL_WAVE_AMPLITUDE * scale * qdl * hw * intensity
+                * flow_factor)
+            if wave_amp > 1e-5:
+                tier = max(1, int(self.qdl_tier))
+                wave_x = qx - float(self._well_x)
+                wave_y = qy - float(self._well_y)
+                wave_r = np.sqrt(wave_x * wave_x + wave_y * wave_y)
+                wave_r_safe = np.maximum(wave_r, np.float32(1e-4))
+                theta_wave = np.arctan2(wave_y, wave_x)
+                k_wave = (
+                    _QDL_WAVE_K_BASE
+                    + _QDL_WAVE_K_STEP * (tier - 1))
+                omega_wave = (
+                    _QDL_WAVE_OMEGA_BASE
+                    + _QDL_WAVE_OMEGA_STEP * (tier - 1))
+                mode_index = min(
+                    tier - 1, max(0, len(_QDL_MODES) - 1))
+                mode = _QDL_MODES[mode_index]
+                phase = (
+                    k_wave * wave_r_safe
+                    - omega_wave * self._sim_time
+                    + abs(mode) * 0.35 * theta_wave
+                    * self._orbital_chirality)
+                ripple = np.sin(phase)
+                ripple *= wave_amp
+                ripple *= env
+                core_gate = np.empty_like(wave_r)
+                _smoothstep_array(
+                    _QDL_WAVE_CORE_START, _QDL_WAVE_CORE_FULL,
+                    wave_r, out=core_gate)
+                ripple *= core_gate
+                np.divide(wave_x, wave_r_safe, out=scratch)
+                src_x = src_x + scratch * ripple
+                np.divide(wave_y, wave_r_safe, out=scratch)
+                src_y = src_y + scratch * ripple
+
+            # world -> normalized buffer coordinate (0 .. 1).  The fold-free
+            # stabilizer protects the quantum ripple map; the gravitational
+            # lens below is intentionally allowed to fold so its companion
+            # image can appear.
             inv_half = 0.5 / BUFFER_WORLD_HALF
             unit_x = src_x * inv_half + 0.5
             unit_y = src_y * inv_half + 0.5
             unit_x, unit_y, self._map_fold_scale = _stabilize_coordinate_map(
                 unit_x, unit_y, mres, unit)
-            base = (unit_x, unit_y)
+            world_x = (unit_x - np.float32(0.5)) / np.float32(inv_half)
+            world_y = (unit_y - np.float32(0.5)) / np.float32(inv_half)
+
+            # GDL gravitational distortion lensing: pockets of lensing
+            # condense on crests of wave acceleration and drift with the
+            # interference pattern.  During Stage 3-4, pockets ease slightly
+            # so the accretion disk remains crisp while keeping active
+            # gravitational lensing alongside the quantum wiggles and smoke.
+            crystal = self._stage4_crystallize()
+            gdl = self.gdl_level
+            pockets = self._gdl_pockets
+            if gdl > 1e-4 and pockets:
+                breath = 1.0 + _GDL_BREATH * math.sin(
+                    self._sim_time * _GDL_BREATH_RATE
+                    + self.gdl_tier * 0.7)
+                qgdl = self.qgdl_level
+                theta_base = (
+                    _GDL_THETA_E_MAX * gdl * self._scale * breath
+                    * (1.0 + 0.18 * self.gdl_flash)
+                    * (1.0 - _QGDL_POCKET_FADE * qgdl)
+                    * (1.0 - 0.25 * crystal))
+                weights = [
+                    max(0.04, pocket.strength * pocket.life)
+                    * pocket.size
+                    for pocket in pockets
+                ]
+                total_weight = max(1e-6, sum(weights))
+                defl_total_x = np.zeros_like(world_x, dtype=np.float32)
+                defl_total_y = np.zeros_like(world_y, dtype=np.float32)
+                core_sq = np.float32(
+                    _GDL_POCKET_CORE * _GDL_POCKET_CORE)
+                for index, (pocket, weight) in enumerate(
+                        zip(pockets, weights)):
+                    share = weight / total_weight
+                    birth = 1.0 + _GDL_POCKET_BIRTH_BOOST * pocket.flash
+                    theta_sq = np.float32(
+                        theta_base * theta_base * share * birth)
+                    if float(theta_sq) <= 1e-8:
+                        continue
+                    dx = qx - np.float32(pocket.x)
+                    dy = qy - np.float32(pocket.y)
+                    lens_r2 = dx * dx + dy * dy
+                    deflect = theta_sq / (lens_r2 + core_sq)
+                    shear = 1.0 + _GDL_POCKET_SHEAR * (
+                        0.25 + 0.75 * pocket.activity)
+                    squeeze = 1.0 / math.sqrt(max(1.0, shear))
+                    ax = np.float32(pocket.axis_x)
+                    ay = np.float32(pocket.axis_y)
+                    along = dx * ax + dy * ay
+                    perp = -dx * ay + dy * ax
+                    along *= np.float32(shear)
+                    perp *= np.float32(squeeze)
+                    sheared_x = ax * along - ay * perp
+                    sheared_y = ay * along + ax * perp
+                    # Add gentle Lense-Thirring frame-dragging swirl around
+                    # each orbital mass well so folds curve into sweeping arcs.
+                    chirality = np.float32(
+                        _GDL_SWIRL_GAIN * (1.0 if index % 2 == 0 else -1.0))
+                    defl_total_x += (
+                        sheared_x - sheared_y * chirality) * deflect
+                    defl_total_y += (
+                        sheared_y + sheared_x * chirality) * deflect
+                defl_mag = np.sqrt(
+                    defl_total_x * defl_total_x
+                    + defl_total_y * defl_total_y)
+                limit = np.float32(_GDL_MAX_DEFLECT)
+                scale_down = np.minimum(
+                    np.float32(1.0),
+                    limit / np.maximum(defl_mag, np.float32(1e-6)))
+                world_x = world_x - defl_total_x * scale_down
+                world_y = world_y - defl_total_y * scale_down
+
+                # Macro quadrupole tidal shear: stretches spacetime tangentially
+                # across the silhouette along the primary orbital axis so the
+                # entire brain feels weighted by relativistic curvature.
+                tidal_amp = np.float32(
+                    _GDL_TIDAL_SHEAR * gdl * self._scale
+                    * (1.0 - 0.25 * crystal))
+                if float(tidal_amp) > 1e-4:
+                    p0 = pockets[0]
+                    t_angle = (
+                        math.atan2(p0.axis_y, p0.axis_x)
+                        + 0.25 * math.sin(self._sim_time * 0.8))
+                    c2 = np.float32(math.cos(2.0 * t_angle))
+                    s2 = np.float32(math.sin(2.0 * t_angle))
+                    tidal_env = np.exp(
+                        -(world_x * world_x + world_y * world_y)
+                        * np.float32(0.85))
+                    tx = (c2 * world_x + s2 * world_y) * tidal_env * tidal_amp
+                    ty = (s2 * world_x - c2 * world_y) * tidal_env * tidal_amp
+                    world_x = world_x + tx
+                    world_y = world_y + ty
+
+            # Quantum finale: counter-rotating angular lobes and a standing
+            # wave twist deform the last singularity frame while it holds.
+            finale = self._finale_strength()
+            if finale > 1e-4:
+                t = np.float32(self._sim_time)
+                flow_phase = (
+                    float(self.center_x) * 1.6
+                    - float(self.center_y) * 1.3
+                    + float(self.spin) * 0.55
+                    + float(self._motion_strength) * 0.45)
+                world_r = np.sqrt(world_x * world_x + world_y * world_y)
+                world_theta = np.arctan2(world_y, world_x)
+                radial_beat = np.sin(
+                    np.float32(_FINALE_TWIST_RADIAL_FREQ) * world_r
+                    - np.float32(_FINALE_TWIST_RADIAL_RATE) * t
+                    + np.float32(0.75 * flow_phase))
+                lobe_a = np.sin(
+                    np.float32(3.0) * world_theta
+                    - np.float32(_FINALE_TWIST_LOBE_RATE) * t
+                    + np.float32(1.15 * flow_phase))
+                lobe_b = np.sin(
+                    np.float32(3.0) * world_theta
+                    + np.float32(_FINALE_TWIST_LOBE_RATE * 0.78) * t
+                    + np.float32(1.1)
+                    - np.float32(0.85 * flow_phase))
+                lobe_mix = (
+                    np.float32(0.55) * lobe_a
+                    + np.float32(0.45) * lobe_b)
+                twist_amp = (
+                    _FINALE_LOBES_TWIST * self._scale * finale
+                    * (0.85 + 0.25 * abs(float(self.spin))
+                       + 0.20 * float(self._accel_strength)))
+                twist = (
+                    np.float32(twist_amp)
+                    * lobe_mix
+                    * (np.float32(0.55) + np.float32(0.45) * radial_beat))
+                cos_twist = np.cos(twist)
+                sin_twist = np.sin(twist)
+                twisted_x = cos_twist * world_x - sin_twist * world_y
+                twisted_y = sin_twist * world_x + cos_twist * world_y
+                world_x = twisted_x
+                world_y = twisted_y
+
+                # Smooth low-frequency flux waves make the final ring undulate
+                # like a fluid probability field without tripping the Jacobian
+                # strain limiter.
+                wave_t = np.float32(self._sim_time)
+                phase = np.float32(flow_phase)
+                flux_x = np.sin(
+                    np.float32(4.6) * world_y
+                    + np.float32(2.1) * wave_t
+                    + np.float32(1.3) * phase
+                    + np.float32(0.8) * np.sin(
+                        np.float32(3.1) * world_x
+                        - np.float32(1.4) * wave_t))
+                flux_y = np.cos(
+                    np.float32(4.2) * world_x
+                    - np.float32(1.8) * wave_t
+                    - np.float32(1.1) * phase
+                    + np.float32(0.7) * np.sin(
+                        np.float32(2.8) * world_y
+                        + np.float32(1.6) * wave_t))
+                flux_amp = np.float32(
+                    _FINALE_FLUX_AMPLITUDE * self._scale * finale
+                    * (1.0 - 0.62 * crystal))
+                world_x = world_x + flux_amp * flux_x
+                world_y = world_y + flux_amp * flux_y
+
+            fluid = self._fluid
+            if fluid is not None and self._qgdl_level > 0.001:
+                fluid_strength = (
+                    _smoothstep(0.0, 0.75, self.qgdl_level) * 0.75)
+                if fluid_strength > 1e-3:
+                    smooth_vx, smooth_vy = fluid.smooth_velocity()
+                    if smooth_vx is None:
+                        smooth_vx, smooth_vy = fluid.vel_x, fluid.vel_y
+                    fluid_x = bilinear(smooth_vx)
+                    fluid_y = bilinear(smooth_vy)
+                    flow_mask_field = fluid.coherence_field()
+                    if flow_mask_field is not None:
+                        flow_mask = bilinear(flow_mask_field)
+                    else:
+                        flow_mask = np.float32(0.5)
+                    fluid_amp = np.float32(
+                        _QGDL_FLUID_WARP * self._scale * fluid_strength)
+                    local_amp = fluid_amp * (
+                        np.float32(0.62) + np.float32(0.55) * flow_mask)
+                    world_x = world_x + local_amp * np.tanh(
+                        fluid_x * np.float32(_QGDL_FLUID_VEL_SOFT))
+                    world_y = world_y + local_amp * np.tanh(
+                        fluid_y * np.float32(_QGDL_FLUID_VEL_SOFT))
+
+            # Stage 4 event-horizon collapse pinch: smoothly draws the brain
+            # silhouette inward toward the accretion equator mid-morph and
+            # relaxes cleanly to zero at both endpoints (0.0 and 1.0).
+            mp = self.morph_progress
+            if 0.002 < mp < 0.998:
+                pinch = np.float32(
+                    (math.sin(math.pi * mp) ** 1.35)
+                    * _MORPH_COLLAPSE_PINCH * self._scale)
+                env_pinch = np.exp(
+                    -(world_x * world_x + world_y * world_y)
+                    * np.float32(1.4))
+                world_x = world_x * (
+                    np.float32(1.0) + np.float32(0.35) * pinch * env_pinch)
+                world_y = world_y * (
+                    np.float32(1.0) + pinch * env_pinch)
+
+            final_x = world_x * np.float32(inv_half) + np.float32(0.5)
+            final_y = world_y * np.float32(inv_half) + np.float32(0.5)
+            base = (
+                np.ascontiguousarray(final_x, dtype=np.float32),
+                np.ascontiguousarray(final_y, dtype=np.float32),
+            )
             # Dispersion shifts each band as a fraction of the local warp
             # displacement, keeping spectral bands coherent and local.
             dispersion_energy = (
                 _ENERGY_DISPERSION_BASELINE
                 + (_ENERGY_DISPERSION_CEILING
                    - _ENERGY_DISPERSION_BASELINE) * self.charge
-                + 0.45 * self._accretion_level
-                + 0.20 * self._separation_level
-                + _SINGULARITY_DISPERSION_BOOST * self._singularity_level)
+                + 0.28 * self.gdl_level
+                + _GDL_DISPERSION_BOOST * self.gdl_level * self.gdl_flash
+                + 0.25 * self.qgdl_level)
             dispersion_gain = (
                 CHROMATIC_SPREAD * scale * dispersion_energy * inv_half)
-            dispersion_x = src_x - qx
-            dispersion_y = src_y - qy
-            if resonance > 1e-4 or resonance_flash > 1e-4:
+            dispersion_x = world_x - qx
+            dispersion_y = world_y - qy
+            if qdl > 1e-4 or qdl_flash > 1e-4:
                 # Orbital coherence: a slowly rotating tangential dispersion
                 # swirl around the pointer whose chirality follows the last
-                # excited orbital mode.  The radial envelope keeps the effect
-                # local to the lens and vanishing outside the glyph.
+                # excited QDL mode.
                 inv_r = 1.0 / np.maximum(
                     np.sqrt(rc_x * rc_x + rc_y * rc_y), 0.12)
                 tangent_x = -rc_y * inv_r
@@ -2204,11 +2865,11 @@ class QuantumHoverWarp:
                 orbit_angle = np.arctan2(rc_y, rc_x)
                 phase = self._orbital_chirality * (
                     orbit_angle
-                    - _ORBITAL_DISPERSION_OMEGA * self._sim_time)
+                    - _QDL_DISPERSION_OMEGA * self._sim_time)
                 coherence = 0.5 + 0.5 * np.cos(phase)
                 orbit_world = (
-                    _ORBITAL_DISPERSION * scale * env
-                    * (0.70 * resonance + 0.35 * resonance_flash)
+                    _QDL_DISPERSION * scale * env
+                    * (0.70 * qdl + 0.35 * qdl_flash)
                     * coherence)
                 dispersion_x = dispersion_x + tangent_x * orbit_world
                 dispersion_y = dispersion_y + tangent_y * orbit_world
@@ -2231,37 +2892,26 @@ class QuantumHoverWarp:
         maps[chroma_key] = result
         return result
 
+    def _coarse_map_dispersion(self, mres):
+        """Return the cached spectral dispersion offset for the base map."""
+        self._coarse_map(mres, 0.0)
+        if self._map_cache is None:
+            return None
+        maps = self._map_cache[1]
+        dispersion = maps.get("dispersion")
+        if dispersion is None:
+            return None
+        return dispersion
+
     def warp(self, source, accent=None, *, dispersion_palette=None,
-             dispersion_scale=1.0, accretion_pre_morphed=False):
-        """Return ``source`` resampled through the current quantum warp."""
+             dispersion_scale=1.0, signal_color=None, light_gain=1.0):
+        """Return ``source`` resampled through QDL/GDL and QGDL blur waves."""
         if not self.available or source is None or source.isNull():
             return source
-        accretion_active = (
-            not accretion_pre_morphed
-            and self._accretion_level > 0.001
-            and accretion_glyph_retention(self._accretion_level) < 0.998)
-        separation_level = self._separation_level
-        if accretion_pre_morphed and self._accretion_level > 0.001:
-            # Smoothly hand off Energy I orbital separation into the real
-            # vector morph so the accretion-disk geometry stays crisp.
-            separation_level *= max(0.0, 1.0 - self._accretion_level)
-        separation_active = separation_level > 0.001
-        singularity_active = (
-            not accretion_pre_morphed and self._singularity_level > 0.001)
-        if (self.hw <= WARP_SNAP and not accretion_active
-                and not separation_active and not singularity_active):
+        if (self.hw <= WARP_SNAP and self._qdl_level <= 0.001
+                and self._gdl_level <= 0.001
+                and self._qgdl_level <= 0.001):
             return source
-        if (accretion_active or separation_active or singularity_active):
-            # Always warp the same glyph pixels through one unified geometry
-            # field: quantum separation pinches the geometry, gravity pulls
-            # it onto the disk anchors, and the singularity lens condenses it.
-            source = warp_glyph_geometry(
-                source,
-                accretion_level=(
-                    0.0 if accretion_pre_morphed else self._accretion_level),
-                separation_level=separation_level,
-                singularity_level=(
-                    0.0 if accretion_pre_morphed else self._singularity_level))
         if accent is not None:
             self.set_accent(accent)
         if dispersion_palette is not None:
@@ -2270,21 +2920,1179 @@ class QuantumHoverWarp:
             strength = max(0.0, min(2.0, float(dispersion_scale)))
         except (TypeError, ValueError):
             strength = 1.0
+        # Dispersion follows the artistic energy of the lensing effects:
+        # clean at rest and in the first moments of hover, prismatic once the
+        # wavepacket has charged.  Subtle motion keeps less fringing.
+        energy = max(
+            self._qdl_level, self._gdl_level, self._qgdl_level,
+            0.75 * max(self._qdl_flash, self._gdl_flash, self._qgdl_flash),
+        )
+        gate = max(0.0, min(1.0, (
+            energy - _DISPERSION_ENERGY_START)
+            / max(1e-6, _DISPERSION_ENERGY_FULL - _DISPERSION_ENERGY_START)))
+        gate = gate * gate * (3.0 - 2.0 * gate)
+        strength *= gate * self._scale
         errors = _WARP_ERRORS + _CV2_ERRORS
         cv2 = _get_cv2()
+        result = None
         if cv2 is not None:
             try:
-                warped = _warp_quantum_cv2(
+                result = _warp_quantum_cv2(
                     self, source, cv2, strength)
             except errors:
-                warped = None
-            if warped is not None:
-                return warped
+                result = None
+        if result is None:
+            try:
+                result = _warp_quantum_numpy(self, source, strength)
+            except errors:
+                # A visual flourish must never take down a paint pass.
+                return source
+        if self._qgdl_level > 0.001 or self._qgdl_flash > 0.001:
+            result = self._apply_qgdl_wave(result)
+        if signal_color is not None:
+            if (light_gain >= 0.8
+                    and self._finale_strength() > 0.01):
+                result = self._apply_finale_ghosts(
+                    result, signal_color, light_gain)
+            result = self._apply_lensing_light(
+                result, signal_color, light_gain)
+        return result
+
+    def _apply_lensing_light(self, image, signal_color, gain=1.0):
+        """Blend a themed photon-ring highlight into lensed glyph pixels.
+
+        The highlight never expands the silhouette: it only brightens existing
+        premultiplied glyph coverage toward the paired contrast ink along the
+        gravitational Einstein ring.  During QGDL the ring breaks into
+        slowly rotating interference arcs.
+        """
+        if np is None or image is None or image.isNull():
+            return image
+        gdl = self.gdl_level
+        qdl = self.qdl_level
+        if gdl <= 0.002 and qdl <= 0.01:
+            return image
         try:
-            return _warp_quantum_numpy(self, source, strength)
-        except errors:
-            # A visual flourish must never take down a paint pass.
-            return source
+            if image.format() != QImage.Format.Format_ARGB32_Premultiplied:
+                image = image.convertToFormat(
+                    QImage.Format.Format_ARGB32_Premultiplied)
+            width, height = image.width(), image.height()
+            if width <= 4 or height <= 4:
+                return image
+            # During active hover (Stage 2-4), use the incandescent theme
+            # highlight so Einstein arcs, caustics, photon rings, and sparks
+            # glow brightly on both dark and light themes instead of painting
+            # dark grooves; preserve explicit signal_color for direct/static
+            # callers.
+            if (self._dwell_time > 0.01 or self.qgdl_level > 0.01
+                    or self.morph_progress > 0.01):
+                signal = self._incandescent_highlight_bgr(signal_color)
+            elif hasattr(signal_color, "blue"):
+                signal = np.array(
+                    (signal_color.blueF(), signal_color.greenF(),
+                     signal_color.redF()), dtype=np.float32)
+            else:
+                signal = np.array(
+                    (float(signal_color[2]), float(signal_color[1]),
+                     float(signal_color[0])), dtype=np.float32)
+            scale = 2.0 * BUFFER_WORLD_HALF
+            dst = np.frombuffer(
+                image.bits(), dtype=np.uint8,
+                count=width * height * 4,
+            ).reshape(height, width, 4)
+            alpha_active = dst[..., 3] > 0
+            active_rows = np.flatnonzero(alpha_active.any(axis=1))
+            active_cols = np.flatnonzero(alpha_active.any(axis=0))
+            if active_rows.size == 0 or active_cols.size == 0:
+                return image
+            alpha_y0 = int(active_rows[0])
+            alpha_y1 = int(active_rows[-1]) + 1
+            alpha_x0 = int(active_cols[0])
+            alpha_x1 = int(active_cols[-1]) + 1
+
+            signal_scale = signal
+            light_gain = max(0.0, min(2.0, float(gain)))
+            detail_layer = light_gain >= 0.9
+            # Accumulate every ring / glint / arc contribution in one weight
+            # map over the active glyph bbox, then composite once.  The old
+            # per-shape path converted the same RGB crops to float on every
+            # ring, which dominated the hover frame cost.
+            weight_map = np.zeros(
+                (alpha_y1 - alpha_y0, alpha_x1 - alpha_x0),
+                dtype=np.float32)
+
+            def paint_weight(x0, x1, y0, y1, weight):
+                local_weight = np.clip(weight, 0.0, 0.82)
+                local = weight_map[
+                    y0 - alpha_y0:y1 - alpha_y0,
+                    x0 - alpha_x0:x1 - alpha_x0]
+                local += (np.float32(1.0) - local) * local_weight
+                np.clip(local, 0.0, 0.96, out=local)
+
+            def blend_ring(cx, cy, radius, sigma, amp,
+                           arcs_phase=None, arcs_depth=0.0, arcs_count=3,
+                           axis_x=1.0, axis_y=0.0, shear=1.0,
+                           halo_gain=0.22):
+                if amp <= 0.002 or radius <= 0.5:
+                    return
+                major = math.sqrt(max(1.0, float(shear)))
+                reach = radius * major + sigma * 4.8
+                x0 = max(alpha_x0, int(math.floor(cx - reach)))
+                x1 = min(alpha_x1, int(math.ceil(cx + reach)) + 1)
+                y0 = max(alpha_y0, int(math.floor(cy - reach)))
+                y1 = min(alpha_y1, int(math.ceil(cy + reach)) + 1)
+                if x1 <= x0 or y1 <= y0:
+                    return
+                xs = np.arange(x0, x1, dtype=np.float32)
+                xs -= float(cx)
+                xs = xs[None, :]
+                ys = np.arange(y0, y1, dtype=np.float32)
+                ys -= float(cy)
+                ys = ys[:, None]
+                ax = float(axis_x)
+                ay = float(axis_y)
+                along = xs * ax + ys * ay
+                perp = ys * ax - xs * ay
+                # Elliptical ring aligned with the pocket's wave-acceleration
+                # shear: major axis stretched by sqrt(shear), minor squeezed.
+                inv_major = 1.0 / major
+                dist_sq = along * inv_major
+                dist_sq *= dist_sq
+                perp_scaled = perp * major
+                dist_sq += perp_scaled * perp_scaled
+                dist = np.sqrt(dist_sq, out=dist_sq)
+                offset = dist - float(radius)
+                offset /= max(sigma, 1e-4)
+                profile = offset * offset
+                profile *= -0.5
+                np.exp(profile, out=profile)
+                halo = np.abs(offset)
+                halo *= (-1.0 / 3.0)
+                halo += 1.0
+                np.maximum(halo, 0.0, out=halo)
+                halo *= halo
+                halo *= float(halo_gain)
+                profile += halo
+                if arcs_phase is not None and arcs_depth > 0.0:
+                    # Recurrence for cos(n * theta + phase) avoids atan2 and
+                    # trig over every ring pixel; the interference arcs run
+                    # every frame during QGDL/finale.
+                    np.maximum(dist, 1e-4, out=dist)
+                    np.reciprocal(dist, out=dist)
+                    cos_t = along * dist
+                    sin_t = perp * dist
+                    cn = cos_t
+                    sn = sin_t
+                    for _ in range(2, max(1, int(arcs_count)) + 1):
+                        cn_next = cn * cos_t
+                        cn_next -= sn * sin_t
+                        sn_next = sn * cos_t
+                        sn_next += cn * sin_t
+                        cn, sn = cn_next, sn_next
+                    phase = float(arcs_phase)
+                    arcs = cn * math.cos(phase)
+                    arcs -= sn * math.sin(phase)
+                    arcs *= float(arcs_depth)
+                    arcs += float(1.0 - arcs_depth)
+                    profile *= arcs
+                profile *= float(amp)
+                paint_weight(x0, x1, y0, y1, profile)
+
+            if gdl > 0.002 and self._gdl_pockets:
+                breath = 1.0 + _GDL_BREATH * math.sin(
+                    self._sim_time * _GDL_BREATH_RATE
+                    + self.gdl_tier * 0.7)
+                qgdl = self.qgdl_level
+                theta_base = (
+                    _GDL_THETA_E_MAX * gdl * self._scale * breath
+                    * (1.0 + 0.12 * self.gdl_flash)
+                    * (1.0 - _QGDL_POCKET_FADE * qgdl))
+                weights = [
+                    max(0.04, pocket.strength * pocket.life)
+                    * pocket.size
+                    for pocket in self._gdl_pockets
+                ]
+                total_weight = max(1e-6, sum(weights))
+                sigma = max(1.0, min(width, height) * 0.0044)
+                for index, (pocket, weight) in enumerate(
+                        zip(self._gdl_pockets, weights)):
+                    share = weight / total_weight
+                    birth = 1.0 + _GDL_POCKET_BIRTH_BOOST * pocket.flash
+                    theta_e = theta_base * math.sqrt(share * birth)
+                    radius = theta_e / scale * float(width - 1)
+                    if radius <= 0.5:
+                        continue
+                    ring_radius = radius * (1.0 + 0.045 * pocket.flash)
+                    cx = (pocket.x / scale + 0.5) * float(width - 1)
+                    cy = (pocket.y / scale + 0.5) * float(height - 1)
+                    pocket_sigma = sigma * (0.82 + 0.30 * pocket.size)
+                    shear = 1.0 + _GDL_POCKET_SHEAR * (
+                        0.25 + 0.75 * pocket.activity)
+                    amp = (
+                        self._scale * gdl * light_gain
+                        * (0.72 + 0.28 * pocket.activity)
+                        * (0.28 + 0.30 * max(
+                            self.gdl_flash, 0.65 * self.qgdl_flash))
+                        * (1.0 + 1.0 * pocket.flash)
+                        * (1.0 - _QGDL_POCKET_ARC_FADE * qgdl))
+                    if qgdl > 0.002:
+                        blend_ring(
+                            cx, cy, ring_radius, pocket_sigma, amp,
+                            arcs_phase=(
+                                -self._sim_time * 2.35
+                                + self.qgdl_tier * 0.55
+                                + index * 0.85),
+                            arcs_depth=0.34 + 0.20 * qgdl,
+                            arcs_count=3,
+                            axis_x=pocket.axis_x,
+                            axis_y=pocket.axis_y,
+                            shear=shear,
+                            halo_gain=0.16)
+                    else:
+                        blend_ring(
+                            cx, cy, ring_radius, pocket_sigma, amp,
+                            arcs_phase=(
+                                -self._sim_time * 0.95
+                                + index * 1.55
+                                + pocket.x * 1.2),
+                            arcs_depth=0.24 + 0.14 * pocket.flash,
+                            arcs_count=2,
+                            axis_x=pocket.axis_x,
+                            axis_y=pocket.axis_y,
+                            shear=shear,
+                            halo_gain=0.18)
+
+            # Outgoing QDL wavefronts leave a faint crisp light crest on the
+            # fold pixels as each ripple crosses the glyph.
+            if qdl > 0.01 and self._pulses:
+                limit = 0.34 * float(max(width, height))
+                min_crest_radius = (
+                    _QDL_CREST_MIN_RADIUS_FRAC * float(max(width, height)))
+                candidates = []
+                for pulse in self._pulses:
+                    px, py, born, strength = pulse[:4]
+                    age = self._sim_time - born
+                    if age <= 0.0 or age >= _PULSE_LIFE:
+                        continue
+                    fade = 1.0 - age / _PULSE_LIFE
+                    fade = (
+                        fade * fade * math.exp(-age * _PULSE_DECAY)
+                        * float(strength))
+                    if fade <= 0.035:
+                        continue
+                    radius = _PULSE_SPEED * age / scale * float(width - 1)
+                    if radius < min_crest_radius or radius > limit:
+                        continue
+                    candidates.append(
+                        (fade, px, py, radius, age))
+                candidates.sort(key=lambda item: item[0], reverse=True)
+                ring_count = 1
+                for fade, px, py, radius, age in candidates[:ring_count]:
+                    cx = (px / scale + 0.5) * float(width - 1)
+                    cy = (py / scale + 0.5) * float(height - 1)
+                    sigma = max(
+                        1.1,
+                        min(width, height) * _QDL_WAVE_LIGHT_SIGMA
+                        * (1.0 + 0.26 * age))
+                    amp = (
+                        _QDL_CREST_GAIN * self._scale * qdl * fade
+                        * light_gain)
+                    blend_ring(
+                        cx, cy, radius, sigma, amp, halo_gain=0.08)
+
+            finale = self._finale_strength()
+            if finale > 0.01:
+                # Counter-rotating interference corona arcs wrap the final
+                # singularity, painted only on existing glyph pixels.  The
+                # soft bloom skips them to stay cheap; its pocket/fringe
+                # lighting already carries the glow.
+                if detail_layer:
+                    arc_center = (width - 1) * 0.5
+                    arc_specs = (
+                        (0.24, 0.38, 1.45, 2, 0.72, 0.34),
+                        (0.35, 0.30, -1.10, 3, 0.80, 0.30),
+                        (0.47, 0.24, 0.82, 5, 0.86, 0.26),
+                    )
+                    for index, (
+                            radius_world, amp_scale, rate, arcs_count,
+                            arcs_depth, sigma_frac) in enumerate(arc_specs):
+                        arc_radius = (
+                            radius_world / max(scale, 1e-6)
+                            * float(max(1, width - 1)))
+                        if arc_radius <= 0.5:
+                            continue
+                        arc_sigma = max(
+                            1.0, min(width, height) * 0.004 * sigma_frac)
+                        arc_amp = (
+                            _FINALE_ARC_GAIN * self._scale * light_gain
+                            * finale * amp_scale
+                            * (1.0 + 0.18 * float(self._motion_strength)))
+                        if arc_amp <= 0.002:
+                            continue
+                        blend_ring(
+                            arc_center, arc_center, arc_radius, arc_sigma,
+                            arc_amp,
+                            arcs_phase=(
+                                self._sim_time * rate + index * 1.37
+                                + float(self.center_x) * 1.2
+                                - float(self.center_y) * 0.9),
+                            arcs_depth=arcs_depth,
+                            arcs_count=arcs_count,
+                            halo_gain=0.10)
+
+                # Standing-wave fringes from counter-rotating angular lobes
+                # and a radial probability wave, clipped to existing pixels.
+                axis_cache = self._light_axis_cache
+                if (axis_cache is None
+                        or axis_cache[0] != width
+                        or axis_cache[1] != height):
+                    full_x = (
+                        np.arange(width, dtype=np.float32)
+                        / np.float32(max(1, width - 1)) - np.float32(0.5)
+                    ) * np.float32(scale)
+                    full_y = (
+                        np.arange(height, dtype=np.float32)
+                        / np.float32(max(1, height - 1)) - np.float32(0.5)
+                    ) * np.float32(scale)
+                    axis_cache = (width, height, full_x, full_y)
+                    self._light_axis_cache = axis_cache
+                x_world = axis_cache[2][alpha_x0:alpha_x1][None, :]
+                y_world = axis_cache[3][alpha_y0:alpha_y1][:, None]
+                radius = np.sqrt(
+                    x_world * x_world + y_world * y_world)
+                theta = np.arctan2(y_world, x_world)
+                t_finale = np.float32(self._sim_time)
+                flow_phase = (
+                    float(self.center_x) * 1.9
+                    - float(self.center_y) * 1.5
+                    + float(self.spin) * 0.75
+                    + float(self._motion_strength) * 0.6)
+                radial_wave = np.sin(
+                    np.float32(_FINALE_FRINGE_FREQ) * radius
+                    - np.float32(_FINALE_RADIAL_RATE) * t_finale
+                    + np.float32(0.8 * flow_phase))
+                lobe_a = np.sin(
+                    np.float32(3.0) * theta
+                    - np.float32(_FINALE_LOBE_RATE) * t_finale
+                    + np.float32(1.05 * flow_phase))
+                lobe_b = np.sin(
+                    np.float32(3.0) * theta
+                    + np.float32(_FINALE_LOBE_RATE * 0.78) * t_finale
+                    + np.float32(1.15)
+                    - np.float32(0.8 * flow_phase))
+                lobes = np.float32(0.5) * (lobe_a + lobe_b)
+                interference = radial_wave * (
+                    np.float32(0.55) + np.float32(0.45) * lobes)
+                morph_hold = _smoothstep(0.35, 1.0, self.morph_progress)
+                # Soften rigid concentric standing-wave stripes once the
+                # accretion disk forms so the organic smoke wave, photon ring,
+                # and streaming plasma carry the motion without bullseye bands.
+                fringe_atten = 1.0 - 0.78 * morph_hold
+                fade_gain = (
+                    self._scale * light_gain * finale * fringe_atten
+                    * (1.0 + 0.22 * float(self._accel_strength)))
+                bright_map = (
+                    np.clip(interference, 0.0, 1.0)
+                    * np.float32(_FINALE_FRINGE_GAIN * fade_gain))
+                dark_map = (
+                    np.clip(-interference, 0.0, 1.0)
+                    * np.float32(_FINALE_FRINGE_DARK * fade_gain))
+                # Cursor-steered relativistic Doppler beaming, radiant inner
+                # photon ring, and streaming plasma filaments on the accretion
+                # disk during the Stage 4 / Finale hold.
+                if morph_hold > 0.01:
+                    motion = max(0.0, min(1.0, float(self._motion_strength)))
+                    bx = (
+                        float(self.center_x) * (1.0 - 0.55 * motion)
+                        + float(self._motion_dir_x) * (0.55 * motion))
+                    by = (
+                        float(self.center_y) * (1.0 - 0.55 * motion)
+                        + float(self._motion_dir_y) * (0.55 * motion))
+                    beam_angle = (
+                        math.atan2(by, bx)
+                        if (bx * bx + by * by) > 1e-5
+                        else 0.0)
+                    beam_cos = np.cos(theta - np.float32(beam_angle))
+                    # Incandescent inner photon ring hugging the accretion
+                    # cavity rim + hot equatorial disk core ridge.
+                    photon_rim = np.exp(
+                        -((radius - np.float32(0.32))
+                          / np.float32(0.055)) ** 2)
+                    equator_core = (
+                        np.exp(-(y_world / np.float32(0.048)) ** 2)
+                        * np.exp(-(x_world / np.float32(0.68)) ** 2))
+                    rim_env = np.maximum(
+                        photon_rim, equator_core * np.float32(0.85))
+                    # Streaming orbital plasma filaments swirling around the
+                    # disk arches and equatorial plane.
+                    plasma = np.float32(0.5) + np.float32(0.5) * np.sin(
+                        np.float32(5.0) * theta
+                        - np.float32(2.8) * t_finale
+                        + np.float32(14.0) * radius
+                        + np.float32(0.9 * flow_phase))
+                    plasma = plasma * plasma
+                    ring_env = np.exp(
+                        -((radius - np.float32(0.40))
+                          / np.float32(0.24)) ** 2)
+                    hold_gain = np.float32(
+                        self._scale * light_gain * morph_hold)
+                    bright_map = bright_map + (
+                        rim_env * np.float32(_FINALE_PHOTON_RING_GAIN)
+                        * hold_gain
+                        + plasma * ring_env
+                        * np.float32(_FINALE_PLASMA_GAIN) * hold_gain)
+                    beam_amp = np.float32(
+                        _FINALE_BEAM_GAIN * (0.45 + 0.55 * motion)) * hold_gain
+                    bright_map = bright_map + (
+                        np.clip(beam_cos, 0.0, 1.0) * ring_env * beam_amp)
+                    dark_map = dark_map + (
+                        np.clip(-beam_cos, 0.0, 1.0) * ring_env
+                        * (beam_amp * np.float32(0.45)))
+                if self._lockin_flash > 0.01:
+                    lock_ring = np.exp(
+                        -((radius - np.float32(0.44))
+                          / np.float32(0.11)) ** 2)
+                    bright_map = bright_map + (
+                        lock_ring * np.float32(
+                            0.42 * self._lockin_flash * self._scale
+                            * light_gain))
+
+                # Composite the accumulated ring/arc weights and the
+                # signed interference fringes in one float pass.
+                if float(weight_map.max()) > 1e-4 or fade_gain > 1e-4:
+                    crop = dst[
+                        alpha_y0:alpha_y1, alpha_x0:alpha_x1]
+                    alpha = crop[..., 3].astype(np.float32)[..., None]
+                    rgb = crop[..., :3].astype(np.float32)
+                    target = alpha * signal_scale[None, None, :]
+                    total_bright = (
+                        weight_map
+                        + bright_map * (np.float32(1.0) - weight_map))
+                    np.clip(total_bright, 0.0, 0.96, out=total_bright)
+                    total_dark = np.clip(
+                        dark_map, 0.0, 0.85)[..., None]
+                    rgb *= (np.float32(1.0) - total_dark)
+                    rgb += (
+                        target - rgb
+                    ) * total_bright[..., None]
+                    crop[..., :3] = np.clip(
+                        rgb + 0.5, 0.0, 255.0).astype(np.uint8)
+                return image
+
+            if float(weight_map.max()) > 1e-4:
+                crop = dst[alpha_y0:alpha_y1, alpha_x0:alpha_x1]
+                alpha = crop[..., 3].astype(np.float32)[..., None]
+                rgb = crop[..., :3].astype(np.float32)
+                target = alpha * signal_scale[None, None, :]
+                rgb += (target - rgb) * weight_map[..., None]
+                crop[..., :3] = np.clip(
+                    rgb + 0.5, 0.0, 255.0).astype(np.uint8)
+            return image
+        except _WARP_ERRORS:
+            return image
+
+    def _apply_finale_ghosts(self, image, signal_color, gain=1.0):
+        """Add faint theme-split superposition echoes of the final glyph."""
+        if image is None or image.isNull():
+            return image
+        strength = self._finale_strength() * max(0.0, min(2.0, float(gain)))
+        if strength <= 0.01:
+            return image
+        try:
+            if image.format() != QImage.Format.Format_ARGB32_Premultiplied:
+                image = image.convertToFormat(
+                    QImage.Format.Format_ARGB32_Premultiplied)
+            width, height = image.width(), image.height()
+            if width <= 8 or height <= 8:
+                return image
+            inc = self._incandescent_highlight_bgr(signal_color)
+            base_tint = QColor.fromRgbF(
+                float(inc[2]), float(inc[1]), float(inc[0]))
+            ab, ag, ar = (float(c) / 255.0 for c in self._accent_bgr)
+            is_dark_glyph = (0.2126 * ar + 0.7152 * ag + 0.0722 * ab) < 0.30
+            # Split the three superposition echoes across the active theme's
+            # dispersion palette (cool / incandescent / warm) so colored themes
+            # get a radiant chromatic corona while neutral themes stay neutral.
+            palette = self._dispersion_palette_key
+            if palette is not None and len(palette) >= 5:
+                cool_rgb = palette[0]
+                warm_rgb = palette[-1]
+                cool_tint = QColor.fromRgbF(
+                    0.50 * cool_rgb[0] + 0.50 * base_tint.redF(),
+                    0.50 * cool_rgb[1] + 0.50 * base_tint.greenF(),
+                    0.50 * cool_rgb[2] + 0.50 * base_tint.blueF())
+                warm_tint = QColor.fromRgbF(
+                    0.50 * warm_rgb[0] + 0.50 * base_tint.redF(),
+                    0.50 * warm_rgb[1] + 0.50 * base_tint.greenF(),
+                    0.50 * warm_rgb[2] + 0.50 * base_tint.blueF())
+            else:
+                cool_tint = base_tint
+                warm_tint = base_tint
+
+            ghost_w = max(4, width // 3)
+            ghost_h = max(4, height // 3)
+            if (self._ghost_buffer is None
+                    or self._ghost_buffer.width() != ghost_w
+                    or self._ghost_buffer.height() != ghost_h):
+                self._ghost_buffer = QImage(
+                    ghost_w, ghost_h,
+                    QImage.Format.Format_ARGB32_Premultiplied)
+            if (self._ghost_echo_buffer is None
+                    or self._ghost_echo_buffer.width() != ghost_w
+                    or self._ghost_echo_buffer.height() != ghost_h):
+                self._ghost_echo_buffer = QImage(
+                    ghost_w, ghost_h,
+                    QImage.Format.Format_ARGB32_Premultiplied)
+            ghost = self._ghost_buffer
+            echo_buf = self._ghost_echo_buffer
+            ghost.fill(Qt.GlobalColor.transparent)
+
+            cx = width * 0.5
+            cy = height * 0.5
+            sx = ghost_w / float(width)
+            sy = ghost_h / float(height)
+            t = self._sim_time
+            flow_phase = (
+                float(self.center_x) * 1.7
+                - float(self.center_y) * 1.4
+                + float(self.spin) * 0.5
+                + float(self._motion_strength) * 0.8)
+            motion_boost = 1.0 + 0.55 * min(
+                1.0,
+                float(self._motion_strength)
+                + 0.5 * float(self._accel_strength))
+            echoes = (
+                (
+                    2.6 * math.sin(t * 0.33 + flow_phase * 1.4)
+                    + flow_phase * 1.1,
+                    1.018 + 0.009 * math.cos(
+                        t * 0.47 + flow_phase * 1.2),
+                    0.55 + 0.45 * math.sin(
+                        t * 0.53 + flow_phase * 1.5),
+                    cool_tint,
+                ),
+                (
+                    -(2.2 * math.sin(
+                        t * 0.29 + 1.1 - flow_phase * 1.2))
+                    - flow_phase * 0.9,
+                    0.985 + 0.008 * math.sin(
+                        t * 0.51 + 0.5 - flow_phase * 1.1),
+                    0.55 + 0.45 * math.sin(
+                        t * 0.47 + 1.4 - flow_phase * 1.3),
+                    base_tint,
+                ),
+                # A third wider counter-rotating corona echo frames the settled
+                # accretion disk with a delicate luminous plasma halo.
+                (
+                    -(4.0 * math.sin(
+                        t * 0.21 + 2.3 - flow_phase * 1.5))
+                    - flow_phase * 1.3,
+                    1.042 + 0.012 * math.sin(
+                        t * 0.37 + 1.2 + flow_phase * 0.8),
+                    0.50 + 0.50 * math.sin(
+                        t * 0.41 + 2.3 - flow_phase * 1.6),
+                    warm_tint,
+                ),
+            )
+            acc = QPainter(ghost)
+            acc.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            for angle, scale_factor, phase, tint in echoes:
+                opacity = min(
+                    0.18,
+                    strength * self._scale * motion_boost * (
+                        0.045 + 0.065 * phase))
+                if opacity <= 0.002:
+                    continue
+                echo_buf.fill(Qt.GlobalColor.transparent)
+                ep = QPainter(echo_buf)
+                ep.setRenderHint(QPainter.RenderHint.Antialiasing)
+                ep.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                ep.scale(sx, sy)
+                ep.setOpacity(opacity)
+                ep.translate(cx, cy)
+                ep.rotate(angle)
+                ep.scale(scale_factor, scale_factor)
+                ep.translate(-cx, -cy)
+                ep.drawImage(0, 0, image)
+                ep.resetTransform()
+                ep.setOpacity(1.0)
+                ep.setCompositionMode(
+                    QPainter.CompositionMode.CompositionMode_SourceIn)
+                ep.fillRect(echo_buf.rect(), tint)
+                ep.end()
+                acc.drawImage(0, 0, echo_buf)
+            acc.end()
+            compositor = QPainter(image)
+            compositor.setRenderHint(
+                QPainter.RenderHint.SmoothPixmapTransform)
+            if not is_dark_glyph:
+                compositor.setCompositionMode(
+                    QPainter.CompositionMode.CompositionMode_Plus)
+            compositor.drawImage(
+                QRectF(0.0, 0.0, float(width), float(height)), ghost)
+            compositor.end()
+            return image
+        except _WARP_ERRORS:
+            return image
+
+    def _outward_quantum_wave_mask(
+        self, width, height, x0, y0, x1, y1, fluid_ribbon=None,
+    ):
+        """Return a 0..1 organic outward-propagating quantum smoke wave mask.
+
+        Instead of stamping rigid concentric circles over the smoke, the live
+        Schrödinger fluid's own smoke field warps the radial wave phase so the
+        organic plumes themselves swell, billow, and propagate outward from the
+        accretion horizon.
+        """
+        scale = 2.0 * BUFFER_WORLD_HALF
+        axis_cache = self._light_axis_cache
+        if (axis_cache is None
+                or axis_cache[0] != width
+                or axis_cache[1] != height):
+            full_x = (
+                np.arange(width, dtype=np.float32)
+                / np.float32(max(1, width - 1)) - np.float32(0.5)
+            ) * np.float32(scale)
+            full_y = (
+                np.arange(height, dtype=np.float32)
+                / np.float32(max(1, height - 1)) - np.float32(0.5)
+            ) * np.float32(scale)
+            axis_cache = (width, height, full_x, full_y)
+            self._light_axis_cache = axis_cache
+        xw = axis_cache[2][x0:x1][None, :]
+        yw = axis_cache[3][y0:y1][:, None]
+        radius = np.sqrt(xw * xw + yw * yw)
+        theta = np.arctan2(yw, xw)
+        t = np.float32(self._sim_time)
+        motion = np.float32(max(0.0, min(1.0, float(self._motion_strength))))
+        # Warp radial phase by both the Schrödinger fluid's smoke wisps and the
+        # live TDSE probability density |ψ|² so accretion-disk smoke propagates
+        # organically via Schrödinger's wave equation.
+        r_eff = radius
+        if fluid_ribbon is not None:
+            r_eff = r_eff - np.float32(0.18) * (
+                fluid_ribbon - np.float32(0.5))
+        rho_s = getattr(self, "_rho_s", None)
+        if rho_s is not None:
+            rho_max = float(np.max(rho_s))
+            if rho_max > 1e-6:
+                rho_norm = (rho_s / np.float32(rho_max)).astype(
+                    np.float32, copy=False)
+                gx = np.clip(
+                    (xw + np.float32(1.0)) * np.float32(0.5 * GRID_N - 0.5),
+                    np.float32(0.0), np.float32(GRID_N - 1.0))
+                gy = np.clip(
+                    (yw + np.float32(1.0)) * np.float32(0.5 * GRID_N - 0.5),
+                    np.float32(0.0), np.float32(GRID_N - 1.0))
+                ix = np.rint(gx).astype(np.int32)
+                iy = np.rint(gy).astype(np.int32)
+                psi_density = rho_norm[iy, ix]
+                r_eff = r_eff + np.float32(0.08) * psi_density
+        # Broad, silky outgoing wavepacket breath + gentle azimuthal drift.
+        carrier = np.float32(0.5) + np.float32(0.5) * np.cos(
+            np.float32(_QGDL_OUTWARD_K) * r_eff
+            - np.float32(_QGDL_OUTWARD_OMEGA) * t
+            + np.float32(0.45) * np.sin(
+                np.float32(2.0) * theta - np.float32(1.1) * t))
+        # Smooth, non-spiky probability envelope.
+        crest = carrier * (np.float32(0.35) + np.float32(0.65) * carrier)
+        group = np.float32(0.60) + np.float32(0.40) * np.cos(
+            np.float32(_QGDL_OUTWARD_GROUP_K) * r_eff
+            - np.float32(_QGDL_OUTWARD_GROUP_OMEGA) * t
+            - np.float32(0.4) * motion)
+        radial_gate = _smoothstep_array(0.22, 0.38, radius)
+        return np.clip(
+            crest * group * radial_gate,
+            np.float32(0.0), np.float32(1.0)).astype(np.float32, copy=False)
+
+    def _apply_qgdl_wave(self, image):
+        """Propagate Schrödinger-wave smoke off the formed accretion disk.
+
+        Runs exclusively in Stage 4 (and the Finale hold) after the Stage 3
+        morph completes, so the brain glyph stays crisp during Stages 1-3 and
+        smoke billows outward from the accretion disk via the Schrödinger wave
+        equation while QDL and GDL remain active.
+        """
+        if np is None or image is None or image.isNull():
+            return image
+        crystal = max(0.35, self._stage4_crystallize())
+        fluid_level = self.qgdl_level * (1.0 - 0.45 * crystal)
+        wave_level = self.qgdl_level * crystal
+        level = max(fluid_level, wave_level)
+        flash = self.qgdl_flash * (1.0 - 0.35 * crystal)
+        if level <= 0.015 and flash <= 0.015:
+            return image
+        try:
+            if image.format() != QImage.Format.Format_ARGB32_Premultiplied:
+                image = image.convertToFormat(
+                    QImage.Format.Format_ARGB32_Premultiplied)
+            width, height = image.width(), image.height()
+            if width <= 1 or height <= 1:
+                return image
+            src = np.frombuffer(
+                image.constBits(), dtype=np.uint8,
+                count=width * height * 4,
+            ).reshape(height, width, 4)
+            # The glyph occupies only the centre of the larger warp buffer.
+            # Restrict the blur/smear/composite work to the active alpha bbox
+            # (with a blur kernel margin) so transparent surround costs
+            # nothing, while the result image keeps the full buffer shape.
+            alpha_active = src[..., 3] > 0
+            active_rows = np.flatnonzero(alpha_active.any(axis=1))
+            active_cols = np.flatnonzero(alpha_active.any(axis=0))
+            if active_rows.size == 0 or active_cols.size == 0:
+                return image
+            tier = max(1, int(self.qgdl_tier))
+            strength = min(1.25, level + 0.12 * flash)
+            sigma = max(
+                0.55,
+                max(width, height) * _QGDL_BLUR_SIGMA * strength
+                * (0.76 + 0.06 * tier)
+                * (1.0 + 1.15 * crystal))
+            pad = int(math.ceil(sigma * 3.2))
+            y0 = max(0, int(active_rows[0]) - pad)
+            y1 = min(height, int(active_rows[-1]) + 1 + pad)
+            x0 = max(0, int(active_cols[0]) - pad)
+            x1 = min(width, int(active_cols[-1]) + 1 + pad)
+            crop = np.ascontiguousarray(src[y0:y1, x0:x1])
+            crop_h, crop_w = crop.shape[:2]
+            cv2 = _get_cv2()
+            if cv2 is not None:
+                # Blur a smaller copy for broad QGDL wave bands: the blur is
+                # strongly low-pass, so this is visually equivalent to a large
+                # full-resolution kernel at a fraction of the frame cost.
+                factor = 0.25 if sigma >= 4.0 else 0.5
+                small_w = max(2, round(crop_w * factor))
+                small_h = max(2, round(crop_h * factor))
+                if (small_w, small_h) != (crop_w, crop_h):
+                    small_clean = cv2.resize(
+                        crop, (small_w, small_h),
+                        interpolation=cv2.INTER_AREA)
+                    small_blurred = cv2.GaussianBlur(
+                        small_clean, (0, 0),
+                        sigmaX=sigma * small_w / float(crop_w),
+                        sigmaY=sigma * small_h / float(crop_h),
+                        borderType=cv2.BORDER_CONSTANT)
+                else:
+                    small_clean = crop
+                    small_blurred = cv2.GaussianBlur(
+                        crop, (0, 0), sigmaX=sigma, sigmaY=sigma,
+                        borderType=cv2.BORDER_CONSTANT)
+                small_out = small_blurred
+                fluid = self._fluid
+                fluid_synced = (
+                    fluid is not None
+                    and self._fluid_sim_time is not None
+                    and abs(float(self._sim_time)
+                            - float(self._fluid_sim_time)) <= 0.25)
+                if fluid_synced:
+                    # Flow-aligned directional smear: sample the blurred glyph
+                    # up/downstream along the local Schrödinger fluid
+                    # velocity so decoherence streaks and rolls like smoke.
+                    full_small_w = max(2, round(width * factor))
+                    full_small_h = max(2, round(height * factor))
+                    vel_x_full = cv2.resize(
+                        np.ascontiguousarray(
+                            fluid.vel_x, dtype=np.float32),
+                        (full_small_w, full_small_h),
+                        interpolation=cv2.INTER_LINEAR)
+                    vel_y_full = cv2.resize(
+                        np.ascontiguousarray(
+                            fluid.vel_y, dtype=np.float32),
+                        (full_small_w, full_small_h),
+                        interpolation=cv2.INTER_LINEAR)
+                    sx0 = min(
+                        full_small_w - small_w,
+                        max(0, round(x0 * full_small_w / float(width))))
+                    sy0 = min(
+                        full_small_h - small_h,
+                        max(0, round(y0 * full_small_h / float(height))))
+                    vel_x_small = np.ascontiguousarray(
+                        vel_x_full[sy0:sy0 + small_h, sx0:sx0 + small_w])
+                    vel_y_small = np.ascontiguousarray(
+                        vel_y_full[sy0:sy0 + small_h, sx0:sx0 + small_w])
+                    speed = cv2.magnitude(vel_x_small, vel_y_small)
+                    inv_speed = 1.0 / np.maximum(speed, 1e-3)
+                    dir_x = vel_x_small * inv_speed
+                    dir_y = vel_y_small * inv_speed
+                    flow_weight = np.clip(speed / 0.80, 0.0, 1.0)
+                    grid_x, grid_y = _qgdl_grid(small_w, small_h)
+                    if crystal > 0.01:
+                        # Blend directional smear toward the outward radial
+                        # vector from the singularity so the smokey blur
+                        # physically streaks outward as each wave passes.
+                        cx_s = (width * 0.5 - x0) * (
+                            small_w / float(max(1, crop_w)))
+                        cy_s = (height * 0.5 - y0) * (
+                            small_h / float(max(1, crop_h)))
+                        rx_s = grid_x - np.float32(cx_s)
+                        ry_s = grid_y - np.float32(cy_s)
+                        rr_s = np.maximum(
+                            np.sqrt(rx_s * rx_s + ry_s * ry_s),
+                            np.float32(1e-3))
+                        rad_x = rx_s / rr_s
+                        rad_y = ry_s / rr_s
+                        c_f = np.float32(crystal)
+                        dir_x = dir_x * (np.float32(1.0) - c_f) + rad_x * c_f
+                        dir_y = dir_y * (np.float32(1.0) - c_f) + rad_y * c_f
+                        d_norm = np.maximum(
+                            np.sqrt(dir_x * dir_x + dir_y * dir_y),
+                            np.float32(1e-3))
+                        dir_x = dir_x / d_norm
+                        dir_y = dir_y / d_norm
+                        flow_weight = np.maximum(
+                            flow_weight, c_f * np.float32(0.85))
+                    sigma_small = sigma * small_w / float(max(1, crop_w))
+                    reach = np.clip(
+                        sigma_small * (0.85 + 0.55 * crystal)
+                        * (0.30 + 0.90 * flow_weight),
+                        0.30, max(0.8, sigma_small * (1.95 + 1.10 * crystal)))
+                    map_xp = np.ascontiguousarray(
+                        grid_x + dir_x * reach, dtype=np.float32)
+                    map_yp = np.ascontiguousarray(
+                        grid_y + dir_y * reach, dtype=np.float32)
+                    map_xn = np.ascontiguousarray(
+                        grid_x - dir_x * reach, dtype=np.float32)
+                    map_yn = np.ascontiguousarray(
+                        grid_y - dir_y * reach, dtype=np.float32)
+                    tap_a = cv2.remap(
+                        small_blurred, map_xp, map_yp,
+                        cv2.INTER_LINEAR,
+                        borderMode=cv2.BORDER_CONSTANT)
+                    tap_b = cv2.remap(
+                        small_blurred, map_xn, map_yn,
+                        cv2.INTER_LINEAR,
+                        borderMode=cv2.BORDER_CONSTANT)
+                    blurred_f = small_blurred.astype(np.float32)
+                    # Sampling inward along the outward radial vector pushes
+                    # the smokey plume physically outward beyond the disk rim.
+                    w_in = 0.25 + 0.22 * crystal
+                    w_out = 0.25 - 0.14 * crystal
+                    w_mid = 1.0 - w_in - w_out
+                    directional = (
+                        blurred_f * w_mid
+                        + tap_a.astype(np.float32) * w_out
+                        + tap_b.astype(np.float32) * w_in)
+                    smear_weight = (
+                        0.62 * (0.35 + 0.65 * flow_weight))[..., None]
+                    mixed_small = (
+                        blurred_f * (1.0 - smear_weight)
+                        + directional * smear_weight)
+                    small_out = np.clip(
+                        mixed_small + 0.5, 0.0, 255.0).astype(np.uint8)
+                if (small_w, small_h) != (crop_w, crop_h):
+                    blurred = cv2.resize(
+                        small_out, (crop_w, crop_h),
+                        interpolation=cv2.INTER_LINEAR)
+                else:
+                    blurred = small_out
+                mask = _qgdl_coherence_mask(width, height, self)
+                mask_crop = mask[y0:y1, x0:x1]
+                # Stage 3: localized Schrödinger-fluid vapor ribbons.
+                # Stage 4 / Finale: outward-propagating quantum wave crests
+                # modulated by the fluid wisps so smokey blur radiates outward
+                # across the crisp accretion disk.
+                ribbon = _smoothstep_array(0.18, 0.90, mask_crop)
+                fluid_mix = ribbon * np.float32(
+                    min(_QGDL_MAX_BLUR_MIX,
+                        fluid_level * _QGDL_MAX_BLUR_MIX
+                        * (1.0 + 0.22 * flash)))
+                if wave_level > 0.01:
+                    outward = self._outward_quantum_wave_mask(
+                        width, height, x0, y0, x1, y1, fluid_ribbon=ribbon)
+                    smoky_wave = outward * (
+                        np.float32(0.28) + np.float32(0.72) * ribbon)
+                    wave_mix = smoky_wave * np.float32(
+                        min(_QGDL_OUTWARD_MAX_MIX,
+                            wave_level * _QGDL_OUTWARD_MAX_MIX
+                            * (1.0 + 0.16 * flash)))
+                    mix = np.maximum(fluid_mix, wave_mix)
+                    caustic_field = np.maximum(
+                        ribbon * (np.float32(1.0) - ribbon)
+                        * np.float32(4.0 * _QGDL_CAUSTIC_GAIN * fluid_level),
+                        outward * (np.float32(1.0) - outward)
+                        * np.float32(
+                            4.0 * _QGDL_OUTWARD_CAUSTIC_GAIN * wave_level))
+                else:
+                    mix = fluid_mix
+                    caustic_field = (
+                        ribbon * (np.float32(1.0) - ribbon)
+                        * np.float32(4.0 * _QGDL_CAUSTIC_GAIN * fluid_level))
+                mix = np.clip(
+                    mix, 0.0, _QGDL_OUTWARD_MAX_MIX
+                ).astype(np.float32, copy=False)
+                blended_crop = cv2.blendLinear(
+                    crop, blurred,
+                    np.float32(1.0) - mix, mix)
+                caustic = caustic_field * np.float32(self._scale)
+                if float(caustic.max()) > 0.004:
+                    inc = self._incandescent_highlight_bgr(None)
+                    alpha_f = blended_crop[..., 3].astype(np.float32)[..., None]
+                    rgb_f = blended_crop[..., :3].astype(np.float32)
+                    target = alpha_f * inc[None, None, :]
+                    rgb_f += (target - rgb_f) * caustic[..., None]
+                    blended_crop[..., :3] = np.clip(
+                        rgb_f + 0.5, 0.0, 255.0).astype(np.uint8)
+                out = np.array(src, dtype=np.uint8, copy=True)
+                out[y0:y1, x0:x1] = blended_crop
+                return _target_image_from_bgra(out)
+            else:
+                radius = max(1, round(sigma * 1.35))
+                blurred = _box_blur_premultiplied(crop, radius)
+            mask = _qgdl_coherence_mask(width, height, self)
+            mask_crop = mask[y0:y1, x0:x1]
+            ribbon = _smoothstep_array(0.18, 0.90, mask_crop)
+            fluid_mix = ribbon * np.float32(
+                min(_QGDL_MAX_BLUR_MIX,
+                    fluid_level * _QGDL_MAX_BLUR_MIX * (1.0 + 0.22 * flash)))
+            if wave_level > 0.01:
+                outward = self._outward_quantum_wave_mask(
+                    width, height, x0, y0, x1, y1, fluid_ribbon=ribbon)
+                smoky_wave = outward * (
+                    np.float32(0.28) + np.float32(0.72) * ribbon)
+                wave_mix = smoky_wave * np.float32(
+                    min(_QGDL_OUTWARD_MAX_MIX,
+                        wave_level * _QGDL_OUTWARD_MAX_MIX
+                        * (1.0 + 0.16 * flash)))
+                mix = np.maximum(fluid_mix, wave_mix)
+                caustic_field = np.maximum(
+                    ribbon * (np.float32(1.0) - ribbon)
+                    * np.float32(4.0 * _QGDL_CAUSTIC_GAIN * fluid_level),
+                    outward * (np.float32(1.0) - outward)
+                    * np.float32(
+                        4.0 * _QGDL_OUTWARD_CAUSTIC_GAIN * wave_level))
+            else:
+                mix = fluid_mix
+                caustic_field = (
+                    ribbon * (np.float32(1.0) - ribbon)
+                    * np.float32(4.0 * _QGDL_CAUSTIC_GAIN * fluid_level))
+            mix = np.clip(
+                mix, 0.0, _QGDL_OUTWARD_MAX_MIX)[..., None].astype(np.float32)
+            crisp_f = crop.astype(np.float32)
+            blurred_f = blurred.astype(np.float32)
+            blended_crop = crisp_f + (blurred_f - crisp_f) * mix
+            caustic = caustic_field * np.float32(self._scale)
+            if float(caustic.max()) > 0.004:
+                inc = self._incandescent_highlight_bgr(None)
+                alpha_f = blended_crop[..., 3:4]
+                target = alpha_f * inc[None, None, :]
+                blended_crop[..., :3] += (
+                    target - blended_crop[..., :3]) * caustic[..., None]
+            out = np.array(src, dtype=np.uint8, copy=True)
+            out[y0:y1, x0:x1] = np.clip(
+                blended_crop + 0.5, 0.0, 255.0).astype(np.uint8)
+            return _target_image_from_bgra(out)
+        except _WARP_ERRORS:
+            return image
+
+_QGDL_MASK_GEOMETRY_CACHE = {}
+_QGDL_GRID_CACHE = {}
+
+
+def _qgdl_grid(width, height):
+    """Return cached pixel-coordinate grids for QGDL flow smearing."""
+    key = (int(height), int(width))
+    cached = _QGDL_GRID_CACHE.get(key)
+    if cached is not None:
+        return cached
+    grid_x = np.tile(
+        np.arange(width, dtype=np.float32)[None, :], (height, 1))
+    grid_y = np.tile(
+        np.arange(height, dtype=np.float32)[:, None], (1, width))
+    result = (grid_x, grid_y)
+    if len(_QGDL_GRID_CACHE) >= 16:
+        _QGDL_GRID_CACHE.clear()
+    _QGDL_GRID_CACHE[key] = result
+    return result
+
+
+def _qgdl_mask_geometry(height, width, rows, cols):
+    """Return cached bilinear upsample indices/weights for a mask grid."""
+    key = (int(height), int(width), int(rows), int(cols))
+    cached = _QGDL_MASK_GEOMETRY_CACHE.get(key)
+    if cached is not None:
+        return cached
+    xs = np.linspace(0.0, cols - 1.0, int(width), dtype=np.float32)
+    ys = np.linspace(0.0, rows - 1.0, int(height), dtype=np.float32)
+    x0 = np.floor(xs).astype(np.int32)
+    y0 = np.floor(ys).astype(np.int32)
+    x1 = np.minimum(x0 + 1, cols - 1)
+    y1 = np.minimum(y0 + 1, rows - 1)
+    tx = (xs - x0).astype(np.float32)
+    ty = (ys - y0).astype(np.float32)
+    result = (x0, x1, y0, y1, tx, ty)
+    if len(_QGDL_MASK_GEOMETRY_CACHE) >= 8:
+        _QGDL_MASK_GEOMETRY_CACHE.clear()
+    _QGDL_MASK_GEOMETRY_CACHE[key] = result
+    return result
+
+
+def _qgdl_coherence_mask(width, height, field):
+    """Return the moving coherence/decoherence field for QGDL blur.
+
+    Values near 0 stay crisp (coherent); values near 1 blend in the blurred
+    decoherent image.  Two crossing traveling waves plus a radial wave from the
+    pointer form moving coherent islands and decoherent bands, with each QGDL
+    Energy stage shortening the wavelength and sharpening the islands.
+    """
+    res = int(_QGDL_MASK_RES)
+    fluid_mask = field._fluid_coherence_mask(width, height)
+    if fluid_mask is not None:
+        flash = float(field.qgdl_flash)
+        if flash > 1e-4:
+            fluid_mask = np.clip(
+                fluid_mask * np.float32(1.0 + 0.18 * flash),
+                0.0, 1.0).astype(np.float32, copy=False)
+        return fluid_mask
+    axis = (
+        (np.arange(res, dtype=np.float32) + np.float32(0.5))
+        / np.float32(res) * np.float32(2.0) - np.float32(1.0)
+    )
+    u = axis[None, :]
+    v = axis[:, None]
+    tier = max(1, min(_LENSING_STAGE_COUNT, int(field.qgdl_tier)))
+    t = float(field._sim_time)
+    freq = (
+        _QGDL_WAVE_FREQ_BASE
+        + _QGDL_WAVE_FREQ_STEP * (tier - 1))
+    omega = (
+        _QGDL_WAVE_OMEGA_BASE
+        + _QGDL_WAVE_OMEGA_STEP * (tier - 1))
+    grid_index = np.clip(
+        np.rint((axis + np.float32(1.0)) * np.float32(0.5)
+                * np.float32(GRID_N - 1)).astype(np.int32),
+        0, GRID_N - 1)
+
+    def resample_grid(values):
+        local_cv2 = _get_cv2()
+        if local_cv2 is not None:
+            return local_cv2.resize(
+                np.ascontiguousarray(values, dtype=np.float32),
+                (res, res), interpolation=local_cv2.INTER_LINEAR)
+        return np.asarray(values, dtype=np.float32)[
+            np.ix_(grid_index, grid_index)]
+
+    flow_x_grid = resample_grid(field._flow_x_sat)
+    flow_y_grid = resample_grid(field._flow_y_sat)
+    accel_grid = resample_grid(field._wave_accel_field)
+    angle = 0.45 * math.sin(t * 0.37 + tier * 0.55)
+    ca_f = math.cos(angle)
+    sa_f = math.sin(angle)
+    if field.motion_magnitude > 0.01:
+        motion_x, motion_y = field.motion_direction
+        blend = min(
+            0.85, field.motion_magnitude * _QGDL_MOTION_ANGLE_GAIN)
+        ca_f = ca_f * (1.0 - blend) + motion_x * blend
+        sa_f = sa_f * (1.0 - blend) + motion_y * blend
+        norm = math.hypot(ca_f, sa_f)
+        if norm > 1e-6:
+            ca_f /= norm
+            sa_f /= norm
+    ca = np.float32(ca_f)
+    sa = np.float32(sa_f)
+    along = u * ca + v * sa
+    cross = -u * sa + v * ca
+    # Domain-warp the interference coordinates along the Bohmian probability
+    # current so coherence bands curve and flow with the live wave field
+    # instead of scanning as rigid straight stripes.
+    flow_along = flow_x_grid * ca + flow_y_grid * sa
+    flow_cross = -flow_x_grid * sa + flow_y_grid * ca
+    along = along + np.float32(_QGDL_FLOW_WARP) * flow_along
+    cross = cross + np.float32(_QGDL_FLOW_WARP) * flow_cross
+    accel_phase = np.float32(_QGDL_ACCEL_PHASE) * accel_grid
+    wave_a = np.sin(
+        np.float32(freq) * along
+        - np.float32(omega * t) + np.float32(0.8 * tier)
+        + accel_phase)
+    wave_b = np.sin(
+        np.float32(freq * 0.63) * cross
+        + np.float32(omega * 1.37 * t) + np.float32(1.7)
+        - np.float32(0.70) * accel_phase)
+    inv_half = 1.0 / max(BUFFER_WORLD_HALF, 1e-6)
+    lx = np.float32(field._well_x * inv_half)
+    ly = np.float32(field._well_y * inv_half)
+    dx = u - lx
+    dy = v - ly
+    radius = np.sqrt(dx * dx + dy * dy)
+    k_rad = (
+        _QGDL_WAVE_RADIAL_FREQ_BASE
+        + _QGDL_WAVE_RADIAL_FREQ_STEP * (tier - 1))
+    wave_r = np.sin(
+        np.float32(k_rad) * radius
+        - np.float32(_QGDL_WAVE_RADIAL_OMEGA * t)
+        + np.float32(0.5 * tier)
+        + np.float32(0.45) * accel_phase)
+    fine_freq = np.float32(freq * _QGDL_FINE_FREQ)
+    fine_a = np.sin(
+        fine_freq * along + np.float32(omega * 1.7 * t)
+        + np.float32(1.3 * tier))
+    fine_b = np.sin(
+        fine_freq * cross - np.float32(omega * 2.1 * t)
+        + np.float32(0.9 * tier))
+    raw = (
+        np.float32(0.48) * wave_a
+        + np.float32(0.30) * wave_b
+        + np.float32(0.32) * wave_r
+        + np.float32(_QGDL_FINE_WEIGHT) * fine_a * fine_b)
+    lo = np.float32(0.06 + 0.025 * (tier - 1))
+    hi = np.float32(0.86 - 0.035 * (tier - 1))
+    mask = _smoothstep_array(lo, hi, raw)
+    # Second smoothstep sharpens the coherent/decoherent island boundaries so
+    # QGDL reads as crisp interference bands rather than a soft blur overlay.
+    mask = mask * mask * (np.float32(3.0) - np.float32(2.0) * mask)
+    flash = float(field.qgdl_flash)
+    if flash > 1e-4:
+        mask = np.clip(
+            mask + np.float32(_QGDL_FLASH_MASK_BOOST * flash) * (
+                np.float32(0.5) + np.float32(0.5) * raw),
+            0.0, 1.0)
+    cv2 = _get_cv2()
+    if cv2 is not None:
+        return cv2.resize(
+            mask, (int(width), int(height)),
+            interpolation=cv2.INTER_LINEAR).astype(np.float32, copy=False)
+    x0, x1, y0, y1, tx, ty = _qgdl_mask_geometry(
+        height, width, res, res)
+    tx = tx[None, :]
+    ty = ty[:, None]
+    top = (
+        mask[y0[:, None], x0[None, :]] * (np.float32(1.0) - tx)
+        + mask[y0[:, None], x1[None, :]] * tx)
+    bottom = (
+        mask[y1[:, None], x0[None, :]] * (np.float32(1.0) - tx)
+        + mask[y1[:, None], x1[None, :]] * tx)
+    return (top * (np.float32(1.0) - ty) + bottom * ty).astype(
+        np.float32)
+
+
+def _box_blur_axis(values, radius, axis):
+    """Zero-padded box-filter along one axis using a cumulative sum."""
+    pad = [(0, 0)] * values.ndim
+    pad[axis] = (int(radius), int(radius))
+    padded = np.pad(values, pad, mode='constant')
+    cumulative = np.cumsum(padded, axis=axis, dtype=np.float32)
+    zero_shape = list(cumulative.shape)
+    zero_shape[axis] = 1
+    cumulative = np.concatenate(
+        (np.zeros(zero_shape, dtype=np.float32), cumulative), axis=axis)
+    count = values.shape[axis]
+    hi = [slice(None)] * values.ndim
+    lo = [slice(None)] * values.ndim
+    hi[axis] = slice(2 * radius + 1, 2 * radius + 1 + count)
+    lo[axis] = slice(0, count)
+    return (
+        (cumulative[tuple(hi)] - cumulative[tuple(lo)])
+        / np.float32(2 * radius + 1))
+
+
+def _box_blur_premultiplied(data, radius):
+    """Pure-NumPy Gaussian-like blur for premultiplied BGRA data."""
+    values = data.astype(np.float32)
+    for _ in range(2):
+        values = _box_blur_axis(values, radius, axis=0)
+        values = _box_blur_axis(values, radius, axis=1)
+    return np.clip(values + 0.5, 0.0, 255.0).astype(np.uint8)
 
 
 def _target_image_from_bgra(array):
@@ -2485,7 +4293,7 @@ def _warp_quantum_cv2(field, source, cv2, dispersion_scale=1.0):
     cache_key = (field._map_stamp, work_w, work_h)
     cache = field._warp_maps_cache
     if cache is not None and cache[0] == cache_key:
-        base_x, base_y, band_maps = cache[1]
+        base_x, base_y, disp_x, disp_y, band_maps = cache[1]
     else:
         base_ux, base_uy = field._coarse_map(WARP_MAP_RES, 0.0)
         base_x = cv2.resize(
@@ -2494,14 +4302,35 @@ def _warp_quantum_cv2(field, source, cv2, dispersion_scale=1.0):
             base_uy, (work_w, work_h), interpolation=cv2.INTER_LINEAR)
         base_x = cv2.multiply(base_x, float(work_w - 1))
         base_y = cv2.multiply(base_y, float(work_h - 1))
+        # Resize the spectral dispersion vector once per layer instead of
+        # resizing one full coordinate pair per wavelength band.  Linear
+        # resampling commutes with the band offset, so this is visually
+        # identical and removes two map resizes per layer per frame.
+        dispersion = field._coarse_map_dispersion(WARP_MAP_RES)
+        if dispersion is None:
+            disp_x = np.zeros((work_h, work_w), dtype=np.float32)
+            disp_y = np.zeros((work_h, work_w), dtype=np.float32)
+        else:
+            disp_x = cv2.resize(
+                dispersion[0], (work_w, work_h),
+                interpolation=cv2.INTER_LINEAR)
+            disp_y = cv2.resize(
+                dispersion[1], (work_w, work_h),
+                interpolation=cv2.INTER_LINEAR)
+            disp_x = cv2.multiply(disp_x, float(work_w - 1))
+            disp_y = cv2.multiply(disp_y, float(work_h - 1))
         band_maps = {}
         field._warp_maps_cache = (
-            cache_key, (base_x, base_y, band_maps))
+            cache_key, (base_x, base_y, disp_x, disp_y, band_maps))
 
     base = cv2.remap(
         np.ascontiguousarray(work), base_x, base_y, cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
-    if not SPECTRAL_DISPERSION_ENABLED:
+    use_dispersion = (
+        SPECTRAL_DISPERSION_ENABLED
+        and dispersion_scale > 1e-4
+        and max(work_w, work_h) <= WARP_DISPERSION_WORK_MAX)
+    if not use_dispersion:
         return _target_image_from_bgra(base)
     alpha_u8 = cv2.extractChannel(work, 3)
     alpha_plane = cv2.addWeighted(
@@ -2513,16 +4342,15 @@ def _warp_quantum_cv2(field, source, cv2, dispersion_scale=1.0):
         chroma = float(position * dispersion_scale)
         band = band_maps.get(chroma)
         if band is None:
-            band_ux, band_uy = field._coarse_map(WARP_MAP_RES, chroma)
-            map_x = cv2.resize(
-                band_ux, (work_w, work_h),
-                interpolation=cv2.INTER_LINEAR)
-            map_y = cv2.resize(
-                band_uy, (work_w, work_h),
-                interpolation=cv2.INTER_LINEAR)
-            map_x = cv2.multiply(map_x, float(work_w - 1))
-            map_y = cv2.multiply(map_y, float(work_h - 1))
-            band = (map_x, map_y)
+            if abs(chroma) <= 1e-6:
+                band = (base_x, base_y)
+            else:
+                band = (
+                    cv2.addWeighted(
+                        base_x, 1.0, disp_x, chroma, 0.0),
+                    cv2.addWeighted(
+                        base_y, 1.0, disp_y, chroma, 0.0),
+                )
             band_maps[chroma] = band
         map_x, map_y = band
         band_alphas[index] = cv2.remap(
@@ -2611,7 +4439,9 @@ def _warp_quantum_numpy(field, source, dispersion_scale=1.0):
         sampled = sample_bilinear(channel, base_coord)
         base[..., channel_index] = np.clip(
             sampled + 0.5, 0.0, 255.0).astype(np.uint8)
-    if not SPECTRAL_DISPERSION_ENABLED:
+    if (not SPECTRAL_DISPERSION_ENABLED
+            or dispersion_scale <= 1e-4
+            or max(work_w, work_h) > WARP_DISPERSION_WORK_MAX):
         return _target_image_from_bgra(base)
 
     alpha_source = src_bytes[..., 3].astype(np.float32) * (1.0 / 255.0)
