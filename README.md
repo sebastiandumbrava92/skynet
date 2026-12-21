@@ -7,7 +7,6 @@ and a themeable PySide6 interface live in one native application.
 
 ![Skynet demo: a prompt is typed and sent, the live run streams tool activity, an approval is clicked, and the test result shows 2 passed in 0.02s](https://raw.githubusercontent.com/sebastiandumbrava92/skynet/main/docs/assets/readme-hero.gif)
 
-*Prompt → watch the work → approve once → verify the result.*
 
 [Watch the trailer on YouTube](https://youtube.com/shorts/hbuIGMkjS7w)
 
