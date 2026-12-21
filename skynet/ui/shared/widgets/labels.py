@@ -186,11 +186,14 @@ def set_theme_icon(widget, icon_name, size=16, tint="text_muted", dpr=1.5):
     refresh rebuild it after every palette switch, regardless of when the
     owning page was constructed. Explicit non-token colours stay literal.
     """
+    from skynet.ui.shared.theme import register_themed_icon_widget
+
     value, role = resolve_tint(tint, "text_muted")
     widget.setProperty("skynetIconName", str(icon_name))
     widget.setProperty("skynetIconSize", int(size))
     widget.setProperty("skynetIconTint", role or value)
     widget.setProperty("skynetIconDpr", float(dpr))
+    register_themed_icon_widget(widget)
     refresh_theme_icon(widget)
     return widget
 
@@ -214,7 +217,11 @@ def refresh_theme_icon(widget):
         tint = str(widget.property("skynetIconTint") or "text_muted")
         dpr = float(widget.property("skynetIconDpr") or 1.5)
         value, _role = resolve_tint(tint, "text_muted")
+        render_key = (str(name), size, value, dpr)
+        if widget.property("_skynetIconRenderKey") == render_key:
+            return
         widget.setPixmap(icon_pixmap(name, size, value, dpr))
+        widget.setProperty("_skynetIconRenderKey", render_key)
     except (RuntimeError, TypeError, ValueError):
         pass
 

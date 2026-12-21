@@ -474,6 +474,9 @@ class WindowTitleBar(QWidget):
         for button in self._buttons():
             button.update()
 
+    def refresh_theme(self) -> None:
+        self.refresh()
+
     def changeEvent(self, event) -> None:
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange):
             title = getattr(self, "_title", None)

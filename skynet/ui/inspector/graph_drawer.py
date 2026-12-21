@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from skynet.ui.shared.theme import color, icon
+from skynet.ui.shared.widgets.components import set_theme_icon
 from skynet.ui.shared.widgets.diff_widgets import DiffView
 from skynet.ui.shared.widgets.markdown import MarkdownView
 
@@ -874,8 +875,8 @@ class GraphDetailDrawer(QFrame):
                 item.setIcon(_node_icon(node))
 
     def _set_kind_icon(self):
-        self.kind_icon.setPixmap(
-            icon(self._kind_icon_name, color("text_muted"), 16).pixmap(16, 16))
+        set_theme_icon(
+            self.kind_icon, self._kind_icon_name, 16, "text_muted", 1.0)
 
     def _sync_buttons(self):
         has_file = bool(self._primary_file)

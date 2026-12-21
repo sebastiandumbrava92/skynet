@@ -1,10 +1,26 @@
 """Design tokens, QSS, typography, and the built-in vector icon set."""
 import re
+import weakref
 
 from PySide6.QtCore import QByteArray, QSize, Qt
-from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QFontDatabase,
+    QIcon,
+    QIconEngine,
+    QPainter,
+    QPalette,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QComboBox, QProxyStyle, QStyle
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QProxyStyle,
+    QStyle,
+    QStyleOption,
+)
 
 from skynet.platform import appearance
 from skynet.ui.shared.focus import enforce_focus_policy
@@ -43,6 +59,10 @@ from .syntax import (
 
 _current_theme = appearance.DEFAULT_THEME
 _ui_font_family = ""
+# Theme-aware labels paint a cached pixmap, so theme switches update every
+# registered label immediately. Icon() and friends use a QIconEngine that
+# resolves symbolic roles while painting and therefore needs no cache sweep.
+_THEMED_ICON_LABELS: weakref.WeakSet = weakref.WeakSet()
 
 
 def _relative_luminance(hex_color):
@@ -81,10 +101,52 @@ def normalize_theme_name(name):
     return appearance.normalize_theme_name(str(name or ''))
 
 
-def set_theme_name(name):
+def set_theme_name(name, *, notify=True):
     global _current_theme
-    _current_theme = normalize_theme_name(name)
+    selected = normalize_theme_name(name)
+    changed = selected != _current_theme
+    _current_theme = selected
+    if notify:
+        _refresh_theme_dependents(theme_changed=changed)
     return _current_theme
+
+
+def register_themed_icon_widget(widget):
+    """Track a label whose pixmap is derived from a theme token role."""
+    try:
+        _THEMED_ICON_LABELS.add(widget)
+    except TypeError:
+        pass
+
+
+def _refresh_theme_dependents(*, theme_changed=True):
+    """Recolor already-created glyphs after the active theme changed.
+
+    Symbolic QIcons resolve their role at paint time, but labels and custom
+    paint widgets cache colors/pixmaps. Refresh those centrally so callers do
+    not need a per-window incantation to keep glyph colors consistent.
+    """
+    for widget in list(_THEMED_ICON_LABELS):
+        _refresh_theme_label(widget)
+    app = QApplication.instance()
+    if app is None:
+        return
+    from PySide6.QtWidgets import QAbstractButton
+
+    for top in list(app.topLevelWidgets()):
+        refresh_themed_icons(top)
+    if not theme_changed:
+        return
+    for widget in list(app.allWidgets()):
+        if isinstance(widget, QAbstractButton):
+            continue
+        refresh = getattr(widget, "refresh_theme", None)
+        if not callable(refresh):
+            continue
+        try:
+            refresh()
+        except RuntimeError:
+            continue
 
 
 def theme_name():
@@ -555,7 +617,7 @@ def _render_icon_pixmap(body, size, tint, dpr):
     )
     renderer = QSvgRenderer(QByteArray(svg.encode('utf-8')))
     scale = max(1.0, float(dpr))
-    pixmap = QPixmap(int(size * scale), int(size * scale))
+    pixmap = QPixmap(max(1, int(size * scale)), max(1, int(size * scale)))
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -563,6 +625,129 @@ def _render_icon_pixmap(body, size, tint, dpr):
     painter.end()
     pixmap.setDevicePixelRatio(scale)
     return pixmap
+
+
+class _ThemedIconEngine(QIconEngine):
+    """Render a vector glyph from live theme roles instead of baked pixels.
+
+    A QIcon built from a QPixmap freezes the token color it was created with,
+    which is why every theme switch needed a separate icon refresh pass and
+    any missed widget kept the old ink. This engine resolves its token role
+    (or explicit literal color) whenever Qt asks for a pixmap, so every icon
+    follows the active theme automatically, including icons on hidden widgets,
+    popup models, actions, and detached dialogs.
+    """
+
+    def __init__(self, entries, nominal_size):
+        super().__init__()
+        # ((mode, state), body, role or None, literal color)
+        self._entries = tuple(entries)
+        self._by_key = {key: (body, role, literal)
+                        for key, body, role, literal in self._entries}
+        self._nominal_size = max(1, int(nominal_size))
+        self._fallback = self._entries[0][1:]
+
+    def _pick(self, mode, state):
+        for key in ((mode, state),
+                    (QIcon.Mode.Normal, state),
+                    (QIcon.Mode.Normal, QIcon.State.Off)):
+            entry = self._by_key.get(key)
+            if entry is not None:
+                explicit = key == (mode, state)
+                return entry, explicit
+        return self._fallback, False
+
+    @staticmethod
+    def _entry_tint(role, literal):
+        if role:
+            return str(color(role))
+        return str(literal)
+
+    def _render(self, entry, side, mode, state, *, explicit=False, dpr=1.0):
+        body_svg, role, literal = entry
+        tint = self._entry_tint(role, literal)
+        grayed = (not explicit and mode in (
+            QIcon.Mode.Disabled, QIcon.Mode.Selected))
+        cache_key = ('engine', body_svg, int(side), tint,
+                     mode.value if grayed else -1, round(float(dpr), 2))
+        cached = _ICON_PIXMAP_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+        pixmap = _render_icon_pixmap(body_svg, side, tint, dpr)
+        if grayed:
+            style = QApplication.style()
+            if style is not None:
+                pixmap = style.generatedIconPixmap(
+                    mode, pixmap, QStyleOption())
+                pixmap.setDevicePixelRatio(max(1.0, float(dpr)))
+        _ICON_PIXMAP_CACHE[cache_key] = pixmap
+        return pixmap
+
+    def _pixmap_for(self, size, mode, state, dpr=1.0):
+        width = max(1, int(size.width()) or 1)
+        height = max(1, int(size.height()) or 1)
+        side = max(width, height)
+        entry, explicit = self._pick(mode, state)
+        return self._render(
+            entry, side, mode, state, explicit=explicit, dpr=dpr)
+
+    def pixmap(self, size, mode, state):
+        return self._pixmap_for(size, mode, state)
+
+    def scaledPixmap(self, size, mode, state, scale):
+        try:
+            factor = max(0.01, float(scale))
+        except (TypeError, ValueError):
+            factor = 1.0
+        return self._pixmap_for(size, mode, state, dpr=factor)
+
+    def paint(self, painter, rect, mode, state):
+        target = (rect.toAlignedRect()
+                  if hasattr(rect, "toAlignedRect") else rect)
+        if target.width() <= 0 or target.height() <= 0:
+            return
+        device = painter.device()
+        dpr = device.devicePixelRatioF() if device is not None else 1.0
+        if not dpr or dpr <= 0:
+            dpr = 1.0
+        pixmap = self._pixmap_for(target.size(), mode, state, dpr=dpr)
+        painter.drawPixmap(target, pixmap)
+
+    def actualSize(self, size, mode, state):
+        return QSize(
+            max(1, min(int(size.width()) or 1, self._nominal_size)),
+            max(1, min(int(size.height()) or 1, self._nominal_size)),
+        )
+
+    def availableSizes(self, mode=QIcon.Mode.Normal, state=QIcon.State.Off):
+        return [QSize(self._nominal_size, self._nominal_size)]
+
+    def clone(self):
+        return _ThemedIconEngine(self._entries, self._nominal_size)
+
+    def key(self):
+        parts = []
+        for (icon_mode, icon_state), body, role, literal in self._entries:
+            parts.append(
+                f'{icon_mode.value}:{icon_state.value}:{hash(body)}:'
+                f'{role or ""}:{literal if role is None else ""}')
+        return f'themed:{self._nominal_size}:{";".join(parts)}'
+
+    def isNull(self):
+        return False
+
+
+def _tint_part(value, role):
+    return ('role', role) if role else ('literal', value)
+
+
+def _build_icon(entries, size, cache_key, spec):
+    cached = _ICON_CACHE.get(cache_key)
+    if cached is None:
+        cached = QIcon(_ThemedIconEngine(entries, int(size)))
+        _ICON_CACHE[cache_key] = cached
+    _ICON_SPECS[cached.cacheKey()] = spec
+    return cached
 
 
 def icon_pixmap(name, size=18, tint=None, dpr=1.0):
@@ -608,25 +793,21 @@ def brain_mask_pixmap(size=18, dpr=1.0):
 
 def brain_icon(tint=None, size=18):
     tint_value, role = resolve_tint(tint, "accent")
-    key = ('brain', int(size), tint_value, role or '')
-    cached = _ICON_CACHE.get(key)
-    if cached is not None:
-        return cached
-    value = QIcon(brain_icon_pixmap(size, tint))
-    _ICON_CACHE[key] = value
-    return value
+    key = ('brain', int(size), 'role' if role else tint_value, role or '')
+    entries = (((QIcon.Mode.Normal, QIcon.State.Off),
+                _BRAIN, role, tint_value),)
+    return _build_icon(
+        entries, size, key, ('brain', int(size), role, tint_value))
 
 
 def _icon_with_role(name, tint, size):
     tint_value, role = resolve_tint(tint, "text_muted")
-    key = ('icon', name, int(size), tint_value, role or '')
-    cached = _ICON_CACHE.get(key)
-    if cached is None:
-        cached = QIcon(icon_pixmap(name, size, tint))
-        _ICON_CACHE[key] = cached
-    _ICON_SPECS[cached.cacheKey()] = (
-        'icon', name, int(size), role, tint_value)
-    return cached
+    body = _ICON_PATHS.get(name, _ICON_PATHS['file'])
+    entries = (((QIcon.Mode.Normal, QIcon.State.Off),
+                body, role, tint_value),)
+    key = ('icon', name, int(size), _tint_part(tint_value, role))
+    return _build_icon(
+        entries, size, key, ('icon', name, int(size), role, tint_value))
 
 
 def icon(name, tint=None, size=18):
@@ -634,27 +815,52 @@ def icon(name, tint=None, size=18):
 
 
 def state_icon(name, size=17, off_tint=None, on_tint=None):
-    """Build a checkable button icon with Off and On theme colors."""
+    """Build a theme-reactive checkable icon with Off and On colors."""
     off_value, off_role = resolve_tint(off_tint, "text_muted")
     on_value, on_role = resolve_tint(on_tint, "accent")
-    key = (
-        'states', name, int(size), off_value, on_value,
-        off_role or '', on_role or '',
+    body = _ICON_PATHS.get(name, _ICON_PATHS['file'])
+    entries = (
+        ((QIcon.Mode.Normal, QIcon.State.Off),
+         body, off_role, off_value),
+        ((QIcon.Mode.Normal, QIcon.State.On),
+         body, on_role, on_value),
     )
-    cached = _ICON_CACHE.get(key)
-    if cached is None:
-        cached = QIcon()
-        cached.addPixmap(
-            icon_pixmap(name, size, off_value),
-            QIcon.Mode.Normal, QIcon.State.Off)
-        cached.addPixmap(
-            icon_pixmap(name, size, on_value),
-            QIcon.Mode.Normal, QIcon.State.On)
-        _ICON_CACHE[key] = cached
-    _ICON_SPECS[cached.cacheKey()] = (
-        'states', name, int(size), off_role, on_role,
-        off_value, on_value)
-    return cached
+    key = (
+        'states', name, int(size),
+        _tint_part(off_value, off_role),
+        _tint_part(on_value, on_role),
+    )
+    return _build_icon(
+        entries, size, key,
+        ('states', name, int(size), off_role, on_role,
+         off_value, on_value))
+
+
+def mode_icon(name, size=18, *, normal=None, disabled=None, active=None):
+    """Build a theme-reactive icon with explicit per-mode inks."""
+    body = _ICON_PATHS.get(name, _ICON_PATHS['file'])
+    entries = []
+    specs = {}
+    for mode, tint, default in (
+            (QIcon.Mode.Normal, normal, "text_muted"),
+            (QIcon.Mode.Disabled, disabled, None),
+            (QIcon.Mode.Active, active, None)):
+        if tint is None and mode != QIcon.Mode.Normal:
+            continue
+        if tint is None:
+            tint = default
+        value, role = resolve_tint(tint, default or "text_muted")
+        key = (mode, QIcon.State.Off)
+        entries.append((key, body, role, value))
+        specs[mode] = (role, value)
+    entries = tuple(entries)
+    cache_parts = tuple(
+        (mode.name, _tint_part(value, role))
+        for mode, (role, value) in specs.items()
+    )
+    return _build_icon(
+        entries, size, ('modes', name, int(size), cache_parts),
+        ('modes', name, int(size), specs))
 
 
 def _refresh_registered_icon(icon_value):
@@ -672,6 +878,21 @@ def _refresh_registered_icon(icon_value):
         off_tint = color(off_role) if off_role else off_value
         on_tint = color(on_role) if on_role else on_value
         return state_icon(name, size, off_tint, on_tint)
+    if spec[0] == 'modes':
+        _, name, size, modes = spec
+        inks = {}
+        for mode, (role, value) in modes.items():
+            if mode == QIcon.Mode.Normal:
+                inks['normal'] = color(role) if role else value
+            elif mode == QIcon.Mode.Disabled:
+                inks['disabled'] = color(role) if role else value
+            elif mode == QIcon.Mode.Active:
+                inks['active'] = color(role) if role else value
+        return mode_icon(name, size, **inks)
+    if spec[0] == 'brain':
+        _, size, role, tint_value = spec
+        tint = color(role) if role else tint_value
+        return brain_icon(tint, size)
     return None
 
 
@@ -770,7 +991,12 @@ def _refresh_theme_label(widget):
         raw_tint = str(widget.property("skynetIconTint") or "text_muted")
         dpr = float(widget.property("skynetIconDpr") or 1.5)
         tint, _role = resolve_tint(raw_tint, "text_muted")
-        widget.setPixmap(icon_pixmap(name, size, tint, dpr))
+        render_key = (str(name), size, tint, dpr)
+        if widget.property("_skynetIconRenderKey") == render_key:
+            return
+        pixmap = icon_pixmap(name, size, tint, dpr)
+        widget.setPixmap(pixmap)
+        widget.setProperty("_skynetIconRenderKey", render_key)
     except (RuntimeError, TypeError, ValueError):
         return
 
@@ -829,6 +1055,7 @@ def refresh_themed_icons(root=None):
         return
     for label in _theme_collect(root, QLabel, include_root=True):
         if label.property("skynetIconName"):
+            register_themed_icon_widget(label)
             _refresh_theme_label(label)
     for button in _theme_collect(root, QAbstractButton, include_root=True):
         _refresh_icon_value(button.icon, button.setIcon)

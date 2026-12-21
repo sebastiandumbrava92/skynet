@@ -6,7 +6,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QPushButton,
@@ -17,6 +17,7 @@ from skynet.ui.shared.theme import (
     color,
     icon,
     icon_pixmap,
+    mode_icon,
 )
 
 
@@ -240,21 +241,17 @@ class SubmitButton(QPushButton):
     def refresh_theme(self):
         """Rebuild both icon modes so the disabled control stays legible.
 
-        Qt tints icons only through the pixmaps we provide.  A single
+        Qt tints icons only through the pixmaps we provide. A single
         ``accent_text`` pixmap leaves the idle send button drawing light text
         on the light theme's disabled background, which reads as an empty
-        button.  Supplying a dedicated ``Disabled`` pixmap keeps the paper
+        button. Supplying a dedicated ``Disabled`` pixmap keeps the paper
         plane visible but muted until there is something to send.
         """
         size = self.iconSize().width()
-        send = QIcon()
-        send.addPixmap(
-            icon_pixmap('send', size, color('accent_text')),
-            QIcon.Mode.Normal, QIcon.State.Off)
-        send.addPixmap(
-            icon_pixmap('send', size, color('text_faint')),
-            QIcon.Mode.Disabled, QIcon.State.Off)
-        self.setIcon(send)
+        self.setIcon(mode_icon(
+            'send', size,
+            normal=color('accent_text'),
+            disabled=color('text_faint')))
 
 
 class BusySpinner(QWidget):
