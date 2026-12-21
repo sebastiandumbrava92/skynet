@@ -80,12 +80,21 @@ class ShellState(FeatureRefs, WindowStateAliases):
         self._window.agent_feature = value
 
     @property
+    def brain_mark(self) -> Any:
+        return self._window.shell_feature.brain_mark
+
+    @brain_mark.setter
+    def brain_mark(self, value: Any) -> None:
+        self._window.shell_feature.brain_mark = value
+
+    @property
     def brand_mark(self) -> Any:
-        return self._window.shell_feature.brand_mark
+        """Compatibility alias for the fixed brain mark."""
+        return self._window.shell_feature.brain_mark
 
     @brand_mark.setter
     def brand_mark(self, value: Any) -> None:
-        self._window.shell_feature.brand_mark = value
+        self._window.shell_feature.brain_mark = value
 
     @property
     def chat_page_feature(self) -> ChatPageFeature:

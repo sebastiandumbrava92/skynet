@@ -131,6 +131,9 @@ class ProductSessionMixin:
                 'seed_index': seed_index,
                 'seed_server_message_id': (seed or {}).get('server_message_id', ''),
             }
+            callback = getattr(self, 'work_changed', None)
+            if callable(callback):
+                callback()
             self.workers[request_id] = worker
             self.record_activity("started", "Following session", chat["id"], chat.get("model", ""))
             self.session_runtime.connect_session_worker(

@@ -34,10 +34,9 @@ from skynet.ui.shared.focus import allow_keyboard_focus
 from skynet.ui.shared.theme import (
     color,
     icon,
-    icon_pixmap,
     presentation_style_spec,
 )
-from skynet.ui.shared.widgets.components import ElidedLabel
+from skynet.ui.shared.widgets.components import ElidedLabel, set_theme_icon
 
 QUEUE_MIME = "application/x-skynet-queue-item"
 MAX_VISIBLE_ROWS = 4
@@ -236,8 +235,7 @@ class QueueRow(QFrame):
             self.source_label.setText(str(self.index + 1))
             self.source_label.setToolTip(f"Position {self.index + 1} in the local queue")
         else:
-            self.source_label.setPixmap(
-                icon_pixmap("terminal", 11, color("text_faint")))
+            set_theme_icon(self.source_label, "terminal", 11, "text_faint", 1.0)
             self.source_label.setToolTip("Queued in OpenCode")
         icon_size = max(10, self.panel.action_size - 8)
         if self.edit_button is not None:
@@ -539,7 +537,7 @@ class QueueRunway(QFrame):
             self._body.setFixedHeight(self._desired_body_height())
 
     def refresh_theme(self):
-        self._glyph.setPixmap(icon_pixmap("layers", 13, color("text_faint")))
+        set_theme_icon(self._glyph, "layers", 13, "text_faint", 1.0)
         self._update_toggle_icon()
         for row in self._row_widgets:
             row.refresh_theme()

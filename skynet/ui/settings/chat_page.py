@@ -208,12 +208,12 @@ class ChatSettingsPageMixin:
         self.chat_transcript_cache_combo = compact_dropdown(Dropdown())
         self.chat_transcript_cache_combo.setAccessibleName("Transcripts kept ready")
         for title, value in (
-                ("Until restart", -1),
                 ("Only the open chat", 1),
                 ("Last two chats", 2),
-                ("Last five chats", 5)):
+                ("Last five chats", 5),
+                ("Last eight chats", 8)):
             self.chat_transcript_cache_combo.addItem(title, value)
-        current = self.settings.get("chat_transcript_cache_size", -1)
+        current = self.settings.get("chat_transcript_cache_size", 2)
         self.chat_transcript_cache_combo.setCurrentIndex(
             max(0, self.chat_transcript_cache_combo.findData(current)))
         transcript_label.setBuddy(self.chat_transcript_cache_combo)
@@ -231,7 +231,7 @@ class ChatSettingsPageMixin:
         for title, value in (
                 ("None", 0), ("One", 1), ("Two", 2), ("Three", 3)):
             self.chat_view_cache_combo.addItem(title, value)
-        current = self.settings.get("chat_view_cache_size", 3)
+        current = self.settings.get("chat_view_cache_size", 1)
         self.chat_view_cache_combo.setCurrentIndex(
             max(0, self.chat_view_cache_combo.findData(current)))
         view_label.setBuddy(self.chat_view_cache_combo)

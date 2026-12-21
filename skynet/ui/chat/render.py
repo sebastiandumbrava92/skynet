@@ -17,7 +17,7 @@ from skynet.ui.shared.widgets.components import release_focus_before_removal
 
 DEFERRED_VISIBLE_CARDS = 2
 DEFERRED_CONTENT_BATCH = 1
-DEFAULT_CHAT_VIEW_CACHE_SIZE = 3
+DEFAULT_CHAT_VIEW_CACHE_SIZE = 1
 DEFAULT_CHAT_INITIAL_MESSAGES = 12
 
 
@@ -252,6 +252,7 @@ class ChatRenderMixin:
         self._dispatch_scroll(RememberValue(bar.value()))
         if force_bottom:
             self._schedule_scroll_to_bottom(True)
+        self._sync_empty_chat_mark()
         self._sync_turn_minimap()
 
     def _rebuild_chat_messages(self, host, bar):
@@ -327,6 +328,7 @@ class ChatRenderMixin:
             self.search_count.setText("Search this conversation")
         self._rendered_chat_id = host.active_chat_id
         self._rendered_chat_signature = self._chat_view_signature(chat) if chat else None
+        self._sync_empty_chat_mark(empty=not chat or not chat.get("messages"))
         self._dispatch_scroll(RememberValue(bar.value()))
         return chat, deferred
 

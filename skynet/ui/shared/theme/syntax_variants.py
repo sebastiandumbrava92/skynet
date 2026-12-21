@@ -224,17 +224,17 @@ SkynetSithStyle = _tinted_syntax(
     })
 
 SkynetSupernovaStyle = _tinted_syntax(
-    SkynetIvoryStyle, 'SkynetSupernovaStyle', '#dad8cf', '#c2d4f0', {
+    SkynetIvoryStyle, 'SkynetSupernovaStyle', '#dad8cf', '#b3c3db', {
         Text: '#2e2e2e',
         Whitespace: '#2e2e2e',
-        Error: '#c43648',
+        Error: '#d11432',
         Comment: 'italic #666666',
         Comment.Preproc: '#3b6998',
-        Keyword: 'bold #1d4ed8',
-        Keyword.Pseudo: 'nobold #1d4ed8',
+        Keyword: 'bold #2563eb',
+        Keyword.Pseudo: 'nobold #2563eb',
         Keyword.Type: '#3b577d',
         Operator: '#4c4c4c',
-        Operator.Word: 'bold #1d4ed8',
+        Operator.Word: 'bold #2563eb',
         Punctuation: '#666666',
         Name: '#2e2e2e',
         Name.Builtin: '#3b6998',
@@ -243,14 +243,14 @@ SkynetSupernovaStyle = _tinted_syntax(
         Name.Class: '#2c4a75',
         Name.Decorator: '#3b577d',
         Name.Attribute: '#434343',
-        Name.Tag: '#1d4ed8',
+        Name.Tag: '#2563eb',
         Name.Constant: '#9a6718',
         Name.Variable: '#2e2e2e',
         String: '#2a7a52',
         String.Doc: 'italic #3a6e54',
         String.Escape: '#9a6718',
         Number: '#9a6718',
-        Generic.Deleted: '#c43648',
+        Generic.Deleted: '#d11432',
         Generic.Inserted: '#2a7a52',
         Generic.Heading: 'bold #1e1e1e',
         Generic.Subheading: 'bold #2e2e2e',
@@ -260,10 +260,10 @@ SkynetSupernovaStyle = _tinted_syntax(
     })
 
 SkynetJediStyle = _tinted_syntax(
-    SkynetIvoryStyle, 'SkynetJediStyle', '#dad8cf', '#c2dec8', {
+    SkynetIvoryStyle, 'SkynetJediStyle', '#dad8cf', '#b3d6c0', {
         Text: '#2e2e2e',
         Whitespace: '#2e2e2e',
-        Error: '#c43648',
+        Error: '#d11432',
         Comment: 'italic #666666',
         Comment.Preproc: '#3b6998',
         Keyword: 'bold #156933',
@@ -286,7 +286,7 @@ SkynetJediStyle = _tinted_syntax(
         String.Doc: 'italic #3a6e54',
         String.Escape: '#9a6718',
         Number: '#9a6718',
-        Generic.Deleted: '#c43648',
+        Generic.Deleted: '#d11432',
         Generic.Inserted: '#2a7a52',
         Generic.Heading: 'bold #1e1e1e',
         Generic.Subheading: 'bold #2e2e2e',
@@ -296,33 +296,33 @@ SkynetJediStyle = _tinted_syntax(
     })
 
 SkynetRootkitStyle = _tinted_syntax(
-    SkynetIvoryStyle, 'SkynetRootkitStyle', '#dad8cf', '#e6c6ca', {
+    SkynetIvoryStyle, 'SkynetRootkitStyle', '#dad8cf', '#d6a8ae', {
         Text: '#2e2e2e',
         Whitespace: '#2e2e2e',
-        Error: '#c43648',
+        Error: '#d11432',
         Comment: 'italic #666666',
         Comment.Preproc: '#3b6998',
-        Keyword: 'bold #b02134',
-        Keyword.Pseudo: 'nobold #b02134',
+        Keyword: 'bold #b0122a',
+        Keyword.Pseudo: 'nobold #b0122a',
         Keyword.Type: '#962836',
         Operator: '#4c4c4c',
-        Operator.Word: 'bold #b02134',
+        Operator.Word: 'bold #b0122a',
         Punctuation: '#666666',
         Name: '#2e2e2e',
         Name.Builtin: '#3b6998',
         Name.Builtin.Pseudo: '#3b6998',
         Name.Function: '#1e1e1e',
-        Name.Class: '#7d1d2a',
+        Name.Class: '#8f1928',
         Name.Decorator: '#962836',
         Name.Attribute: '#434343',
-        Name.Tag: '#b02134',
+        Name.Tag: '#b0122a',
         Name.Constant: '#9a6718',
         Name.Variable: '#2e2e2e',
         String: '#2a7a52',
         String.Doc: 'italic #3a6e54',
         String.Escape: '#9a6718',
         Number: '#9a6718',
-        Generic.Deleted: '#c43648',
+        Generic.Deleted: '#d11432',
         Generic.Inserted: '#2a7a52',
         Generic.Heading: 'bold #1e1e1e',
         Generic.Subheading: 'bold #2e2e2e',

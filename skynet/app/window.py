@@ -9,6 +9,7 @@ from typing import ClassVar
 from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import (
     QApplication,
+    QLabel,
     QMainWindow,
     QMenu,
     QSystemTrayIcon,
@@ -20,13 +21,13 @@ from skynet.app.feature_factories import (
     init_product_feature,
     init_shell_and_theme,
 )
+from skynet.app.keep_awake import KeepAwakeController
 from skynet.app.task_runner import TaskRunner
 from skynet.chat.lifecycle import TurnRegistry, TurnStore
 from skynet.chat.queue import QueueController
 from skynet.chat.requests import GenerationController
 from skynet.chat.session import ChatSessionRegistry
 from skynet.domain.chat_data import chat_message_count
-from skynet.platform.brand import DEFAULT_BRAND_ICON
 from skynet.platform.logging import set_secret_provider
 from skynet.platform.tasks import shutdown as shutdown_threads
 from skynet.settings.service import SettingsMapping, SettingsService
@@ -40,10 +41,8 @@ from skynet.ui.ports.host_adapters import (
 from skynet.ui.shared.live_views import LiveViewRegistry
 from skynet.ui.shared.motion import MotionDirector, NullMotionDirector
 from skynet.ui.shared.state_view import WindowStateAliases
+from skynet.ui.shared.theme import brain_icon
 from skynet.ui.shared.theme import color as theme_color
-from skynet.ui.shared.theme import (
-    icon,
-)
 from skynet.ui.shared.widgets.components import Toast
 from skynet.ui.shared.widgets.dialogs import confirm_action
 from skynet.ui.shared.window_chrome import install_window_chrome
@@ -85,7 +84,7 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
 
     def _init_data(self, store):
         self.setWindowTitle("Skynet")
-        self.setWindowIcon(icon(DEFAULT_BRAND_ICON, theme_color("accent"), 32))
+        self.setWindowIcon(brain_icon(theme_color("accent"), 32))
         # Leave room for the 800px reading column, the turn navigator, and both
         # side rails (260px files, 340px subagents) at the default sidebar width,
         # while clamping to the primary display so smaller screens stay usable.
@@ -187,6 +186,17 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
         self._diagnostics = deque(maxlen=250)
         self.subagent_follows = {}
         self.subagent_followers = {}
+        self.keep_awake = KeepAwakeController(
+            settings=self.settings,
+            requests=self.requests,
+            subagent_followers=self.subagent_followers,
+            extra_work=lambda: bool(self._opencode_compactions),
+        )
+        self._keep_awake_sync_pending = False
+        self.settings_service.changed.connect(self._keep_awake_setting_changed)
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.keep_awake.release)
         self._stream_rate_timer = None
         self._inbox_cancel_workers = {}
         self._written_files_model = None
@@ -214,6 +224,7 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
             turn_registry=self.turn_registry,
             compaction_finished=self.chat_runtime_feature.complete_compaction,
             compaction_failed=self.chat_runtime_feature.fail_compaction,
+            work_changed=self.notify_work_changed,
         )
         self._dirty_stream_ids = set()
         self._stream_render_timer = QTimer(self)
@@ -245,11 +256,54 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
         self.product_feature.restore_product_state()
         self.chat_page_feature.apply_chat_surface_settings()
         self.statusBar().showMessage(self.store.load_warning or "Ready")
+        self._keep_awake_indicator = QLabel("Keeping computer awake")
+        self._keep_awake_indicator.setToolTip(
+            "Skynet is keeping this computer awake while agents have active work. "
+            "The screen may still lock or turn off, and the battery drains faster.")
+        self._keep_awake_indicator.setVisible(False)
+        self.statusBar().addPermanentWidget(self._keep_awake_indicator)
         self.shell_feature.update_window_title()
         for profile in self.connections:
             if profile.get("location") == "local":
                 self.connections_feature.test_connection(profile["id"], quiet=True)
 
+
+    def notify_work_changed(self):
+        """Schedule a keep-awake sync after the current event-loop turn."""
+        if self._closing or self._keep_awake_sync_pending:
+            return
+        self._keep_awake_sync_pending = True
+        QTimer.singleShot(0, self, self._sync_keep_awake)
+
+    def _keep_awake_setting_changed(self, _domain, key):
+        if key != KeepAwakeController.SETTING_KEY or self._closing:
+            return
+        was_held = self.keep_awake.held
+        self.keep_awake.sync()
+        self._update_keep_awake_indicator()
+        if self.keep_awake.held and not was_held:
+            self.statusBar().showMessage(
+                "Keeping computer awake while agents run.", 5000)
+
+    def _sync_keep_awake(self):
+        self._keep_awake_sync_pending = False
+        if self._closing:
+            return
+        was_held = self.keep_awake.held
+        self.keep_awake.sync()
+        self._update_keep_awake_indicator()
+        if self.keep_awake.held and not was_held:
+            self.statusBar().showMessage(
+                "Keeping computer awake while agents run.", 5000)
+
+    def _update_keep_awake_indicator(self):
+        held = bool(self.keep_awake.held)
+        indicator = getattr(self, "_keep_awake_indicator", None)
+        if indicator is not None:
+            indicator.setVisible(held)
+        if self._app_tray is not None:
+            self._app_tray.setToolTip(
+                "Skynet — keeping computer awake" if held else "Skynet")
 
     def _prune_recents(self):
         existing = {
@@ -334,6 +388,9 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
         page = getattr(self, "chat_page_feature", None)
         area = getattr(page, "chat_area", None)
         if area is not None and watched is area and event.type() == QEvent.Type.Resize:
+            sync_lane = getattr(page, "sync_chat_side_lane", None)
+            if callable(sync_lane):
+                sync_lane()
             runtime = getattr(self, "chat_runtime_feature", None)
             overlay = getattr(page, "subagent_overlay", None)
             if overlay is not None and overlay.isVisible():
@@ -381,7 +438,9 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
             return False
         if self._app_tray is None:
             tray = QSystemTrayIcon(self.windowIcon(), self)
-            tray.setToolTip("Skynet")
+            tray.setToolTip(
+                "Skynet — keeping computer awake"
+                if self.keep_awake.held else "Skynet")
             menu = QMenu(self)
             menu.addAction("Show Skynet", self._show_from_tray)
             menu.addAction("Quit Skynet", self._quit_from_tray)
@@ -539,7 +598,10 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
             event.ignore()
             if self._app_tray is not None:
                 self._app_tray.show()
+            self.notify_work_changed()
             return
+        self.keep_awake.release()
+        self._update_keep_awake_indicator()
         event.accept()
 
     def record_diagnostic(self, *args, **kwargs):

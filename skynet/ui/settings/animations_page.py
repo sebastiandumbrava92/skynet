@@ -473,6 +473,20 @@ class AnimationsSettingsPageMixin:
             card.stop_preview()
             self._preview_card = None
 
+    def refresh_theme(self):
+        """Recolor preview layers that cache their palette colors."""
+        for name in ("motion_picker", "highlight_picker"):
+            picker = getattr(self, name, None)
+            refresh = getattr(picker, "refresh_theme", None)
+            if callable(refresh):
+                refresh()
+        studio = getattr(self, "motion_studio", None)
+        apply_theme = getattr(studio, "apply_theme", None)
+        if callable(apply_theme):
+            apply_theme()
+        for card in getattr(self, "_composer_glow_cards", {}).values():
+            card.update()
+
     def _highlight_changed(self, value):
         value = normalize_highlight(value)
         self.settings_service.set(

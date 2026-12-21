@@ -8,8 +8,6 @@ declares, keeping the views independent of `SkynetWindow` attribute names.
 
 from __future__ import annotations
 
-from skynet.platform.brand import DEFAULT_BRAND_ICON, normalize_brand_icon
-
 
 def _chat_page(host):
     """Resolve the chat-page owner from a window or a chat state adapter."""
@@ -266,11 +264,6 @@ class HostMessageViewSurface:
 
     def __init__(self, host):
         self._host = host
-
-    @property
-    def brand_icon(self):
-        return normalize_brand_icon(
-            self._host.settings.get("brand_icon", DEFAULT_BRAND_ICON))
 
     @property
     def chat_scroll_content(self):

@@ -17,7 +17,7 @@ from skynet.notifications import (
     quiet_hours_active,
     suppression_reason,
 )
-from skynet.ui.shared.theme import brand_icon, color
+from skynet.ui.shared.theme import brain_icon, color
 from skynet.ui.shared.window_activation import request_x11_activation
 
 
@@ -103,7 +103,7 @@ class ProductNotificationMixin:
             return
         # Compatibility path for hosts composed without the notification service.
         if not hasattr(host, '_tray'):
-            host._tray = QSystemTrayIcon(brand_icon('brain', color('accent'), 32), self.parent)
+            host._tray = QSystemTrayIcon(brain_icon(color('accent'), 32), self.parent)
             host._tray.setToolTip('Skynet')
             host._tray.messageClicked.connect(activate)
             host._tray.activated.connect(lambda *_: activate())

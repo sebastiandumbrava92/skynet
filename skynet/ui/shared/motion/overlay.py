@@ -120,11 +120,13 @@ class SnapshotOverlay(QWidget):
         self._intensity = 1.0
         self._extreme = False
         self._highlight = "none"
+        self._highlight_color_input = "accent"
         self._highlight_color = QColor(color("accent"))
         self._highlight_gradient = False
         self._highlight_glow = False
         self._highlight_strength = 1.0
         self._glyph_effect = GlyphEffect.NONE.value
+        self._glyph_color_input = "accent"
         self._glyph_color = QColor(color("accent"))
         self._glyph_layers: GlyphLayers | None = None
         self._prefix_region: QRegion | None = None
@@ -146,13 +148,17 @@ class SnapshotOverlay(QWidget):
     def set_highlight(self, highlight):
         self._highlight = str(highlight or "none")
 
-    def set_highlight_color(self, highlight_color):
-        normalized = normalize_motion_color(highlight_color)
+    def _apply_highlight_color(self):
+        normalized = self._highlight_color_input
         self._highlight_gradient = normalized == GRADIENT_COLOR
         self._highlight_glow = normalized == GLOW_COLOR
         anchor = "accent" if (
             self._highlight_gradient or self._highlight_glow) else normalized
         self._highlight_color = motion_qcolor(anchor)
+
+    def set_highlight_color(self, highlight_color):
+        self._highlight_color_input = normalize_motion_color(highlight_color)
+        self._apply_highlight_color()
 
     def set_highlight_strength(self, strength):
         try:
@@ -164,7 +170,15 @@ class SnapshotOverlay(QWidget):
     def set_glyph_effect(self, effect, glyph_color=None):
         self._glyph_effect = normalize_glyph_effect(effect)
         if glyph_color is not None:
-            self._glyph_color = motion_qcolor(glyph_color)
+            self._glyph_color_input = normalize_motion_color(glyph_color)
+        self._glyph_color = motion_qcolor(self._glyph_color_input)
+        self._glyph_layers = None
+        self.update()
+
+    def refresh_theme(self):
+        """Resolve theme-symbolic colors again after a palette change."""
+        self._apply_highlight_color()
+        self._glyph_color = motion_qcolor(self._glyph_color_input)
         self._glyph_layers = None
         self.update()
 

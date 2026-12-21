@@ -39,6 +39,7 @@ from skynet.ui.shared.widgets.labels import refresh_theme_icons as refresh_theme
 from skynet.ui.shared.widgets.labels import scrollable as scrollable
 from skynet.ui.shared.widgets.labels import section_heading as section_heading
 from skynet.ui.shared.widgets.labels import section_layout as section_layout
+from skynet.ui.shared.widgets.labels import set_theme_icon as set_theme_icon
 from skynet.ui.shared.widgets.labels import theme_icon_label as theme_icon_label
 
 __all__ = [
@@ -77,5 +78,6 @@ __all__ = [
     "section_heading",
     "section_layout",
     "set_expand_icon",
+    "set_theme_icon",
     "theme_icon_label",
 ]

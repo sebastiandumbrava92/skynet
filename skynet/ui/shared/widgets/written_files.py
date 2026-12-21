@@ -26,8 +26,12 @@ from skynet.platform.constants import (
 from skynet.platform.constants import (
     WRITTEN_FILES_RAIL_WIDTH as RAIL_WIDTH,
 )
-from skynet.ui.shared.theme import color, icon, icon_button, icon_pixmap
-from skynet.ui.shared.widgets.components import ElidedLabel, release_focus_before_removal
+from skynet.ui.shared.theme import color, icon, icon_button
+from skynet.ui.shared.widgets.components import (
+    ElidedLabel,
+    release_focus_before_removal,
+    theme_icon_label,
+)
 
 MAX_RENDERED_FILES = 100
 
@@ -112,8 +116,7 @@ class WrittenFileCard(QFrame):
         layout.setSpacing(3)
         header = QHBoxLayout()
         header.setSpacing(7)
-        self.icon = QLabel()
-        self.icon.setPixmap(icon_pixmap('file', 14, color('text_muted'), 1.5))
+        self.icon = theme_icon_label('file', 14, 'text_muted', 1.5)
         self.icon.setFixedWidth(14)
         header.addWidget(self.icon)
         self.title = ElidedLabel()

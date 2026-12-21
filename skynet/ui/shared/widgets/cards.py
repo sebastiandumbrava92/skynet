@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from skynet.ui.shared.theme import (
-    brand_icon_pixmap,
+    brain_icon_pixmap,
     color,
     is_dark_theme,
     theme_colors,
@@ -53,7 +53,7 @@ class BrandOrb(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(inset, max(5, radius - 3), max(5, radius - 3))
         mark_size = max(14, int(self.diameter * 0.43))
-        mark = brand_icon_pixmap('brain', mark_size, color('accent'), 2.0)
+        mark = brain_icon_pixmap(mark_size, color('accent'), 2.0)
         painter.drawPixmap((self.width() - mark_size) // 2,
                            (self.height() - mark_size) // 2, mark)
         painter.end()

@@ -28,6 +28,19 @@ _SVG_ROOT = re.compile(r"<svg\b[^>]*>", re.DOTALL)
 _SVG_BACKGROUND = re.compile(r'<g id="patch_1">.*?</g>', re.DOTALL)
 _FENCE_START = re.compile(r" {0,3}(`{3,}|~{3,})[^\r\n]*(?:\r?\n|$)")
 
+# Matplotlib's mathtext has no extensible arrows, but models use them for
+# labelled transitions. Approximate each one with the matching fixed arrow
+# plus \overset/\underset labels, which mathtext lays out correctly.
+_EXTENSIBLE_ARROWS = {
+    "xrightarrow": "longrightarrow",
+    "xleftarrow": "longleftarrow",
+    "xleftrightarrow": "longleftrightarrow",
+    "xRightarrow": "Longrightarrow",
+    "xLeftarrow": "Longleftarrow",
+    "xLeftrightarrow": "Longleftrightarrow",
+    "xmapsto": "longmapsto",
+}
+
 
 @dataclass(frozen=True)
 class MathSpan:
@@ -244,13 +257,119 @@ def _resize_svg(svg: bytes, width: float, height: float) -> bytes:
     return _SVG_ROOT.sub(replace_root, source, count=1).encode("utf-8")
 
 
+def _matching_delimiter(text: str, start: int, opener: str, closer: str) -> int:
+    """Return the index of the delimiter closing ``text[start]``."""
+    depth = 0
+    index = start
+    length = len(text)
+    while index < length:
+        character = text[index]
+        if character == "\\":
+            index += 2
+            continue
+        if character == opener:
+            depth += 1
+        elif character == closer:
+            depth -= 1
+            if depth == 0:
+                return index
+        elif opener == "[" and character == "{":
+            # Skip braced content so a "] " inside a label cannot close the
+            # optional argument early.
+            end = _matching_delimiter(text, index, "{", "}")
+            if end < 0:
+                return -1
+            index = end
+        index += 1
+    return -1
+
+
+def _read_braced_argument(text: str, index: int) -> tuple[str, int] | None:
+    """Read one ``{...}`` argument starting at or after ``index``."""
+    length = len(text)
+    while index < length and text[index].isspace():
+        index += 1
+    if index >= length or text[index] != "{":
+        return None
+    close = _matching_delimiter(text, index, "{", "}")
+    if close < 0:
+        return None
+    return text[index + 1:close], close + 1
+
+
+def _rewrite_unsupported_commands(expression: str) -> str:
+    """Translate a few common LaTeX commands mathtext does not implement."""
+    out: list[str] = []
+    index = 0
+    length = len(expression)
+    while index < length:
+        if expression[index] != "\\":
+            out.append(expression[index])
+            index += 1
+            continue
+
+        cursor = index + 1
+        if cursor < length and expression[cursor].isalpha():
+            while cursor < length and expression[cursor].isalpha():
+                cursor += 1
+            command = expression[index + 1:cursor]
+        else:
+            command = ""
+            step = 2 if cursor < length else 1
+            out.append(expression[index:index + step])
+            index += step
+            continue
+
+        if command in _EXTENSIBLE_ARROWS:
+            arg_cursor = cursor
+            below = None
+            while arg_cursor < length and expression[arg_cursor].isspace():
+                arg_cursor += 1
+            if arg_cursor < length and expression[arg_cursor] == "[":
+                close = _matching_delimiter(expression, arg_cursor, "[", "]")
+                if close >= 0:
+                    below = expression[arg_cursor + 1:close]
+                    arg_cursor = close + 1
+            parsed = _read_braced_argument(expression, arg_cursor)
+            if parsed is not None:
+                above, arg_cursor = parsed
+                arrow = _EXTENSIBLE_ARROWS[command]
+                top = _rewrite_unsupported_commands(above)
+                if below is not None and below.strip():
+                    bottom = _rewrite_unsupported_commands(below)
+                    out.append(
+                        f"\\overset{{{top}}}{{\\underset{{{bottom}}}"
+                        f"{{\\{arrow}}}}}")
+                else:
+                    out.append(f"\\overset{{{top}}}{{\\{arrow}}}")
+                index = arg_cursor
+                continue
+
+        if command == "stackrel":
+            first = _read_braced_argument(expression, cursor)
+            if first is not None:
+                top, after_top = first
+                second = _read_braced_argument(expression, after_top)
+                if second is not None:
+                    base, after_base = second
+                    out.append(
+                        f"\\overset{{{_rewrite_unsupported_commands(top)}}}"
+                        f"{{{_rewrite_unsupported_commands(base)}}}")
+                    index = after_base
+                    continue
+
+        out.append(expression[index:cursor])
+        index = cursor
+    return "".join(out)
+
+
 @lru_cache(maxsize=512)
 def render_math(latex: str, *, display: bool, color: str, font_px: float,
                 font_descent: float) -> MathImage | None:
     """Render one formula to an SVG image, or return ``None`` when unsupported."""
     if not latex.strip() or len(latex) > MAX_MATH_LENGTH:
         return None
-    expression = " ".join(latex.split())
+    expression = _rewrite_unsupported_commands(" ".join(latex.split()))
 
     try:
         import matplotlib

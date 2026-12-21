@@ -85,6 +85,10 @@ class MotionOptionCard(QPushButton):
     def stop_preview(self):
         self._text_view.stop_generation()
 
+    def refresh_theme(self):
+        self._text_view.refresh_theme()
+        self.update()
+
     def sizeHint(self):
         return QSize(180, 72)
 
@@ -229,6 +233,10 @@ class MotionPicker(QWidget):
         """Expose cards for tests and signal wiring."""
         return dict(self._cards)
 
+    def refresh_theme(self):
+        for card in self._cards.values():
+            card.refresh_theme()
+
     def hideEvent(self, event):
         self._preview_timer.stop()
         active = self._preview_value
@@ -325,6 +333,10 @@ class HighlightPicker(QWidget):
     def cards(self):
         """Expose cards for tests and signal wiring."""
         return dict(self._cards)
+
+    def refresh_theme(self):
+        for card in self._cards.values():
+            card.refresh_theme()
 
     def hideEvent(self, event):
         self._preview_timer.stop()

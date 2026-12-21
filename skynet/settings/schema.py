@@ -16,7 +16,6 @@ import math
 from dataclasses import dataclass
 
 from skynet.platform.appearance import DEFAULT_THEME
-from skynet.platform.brand import DEFAULT_BRAND_ICON
 from skynet.settings.composer_layout import DEFAULT_COMPOSER_CONTEXT_PLACEMENT
 from skynet.settings.navigation_style import DEFAULT_TURN_MINIMAP_STYLE
 
@@ -113,12 +112,6 @@ _SPECS = (
         ui_surface="Themes",
         notes="Empty selects the platform UI font stack.",
     ),
-    SettingSpec(
-        "brand_icon", "appearance", PREFERENCE, "str",
-        "skynet/ui/shell/feature.py", default=DEFAULT_BRAND_ICON,
-        reset=RESET_DEFAULT,
-        notes="Glyph shown in the sidebar brand mark and window icon.",
-    ),
     # Chat and generation defaults.
     SettingSpec(
         "chat_show_written_files", "chat", PREFERENCE, "bool",
@@ -213,13 +206,13 @@ _SPECS = (
     ),
     SettingSpec(
         "chat_transcript_cache_size", "chat", PREFERENCE, "int",
-        "skynet/ui/chat/feature.py", default=-1, minimum=-1, maximum=8,
+        "skynet/ui/chat/feature.py", default=2, minimum=1, maximum=8,
         reset=RESET_DEFAULT, ui_surface="Chat",
-        notes="Loaded transcripts retained; -1 keeps them until restart.",
+        notes="Loaded transcripts retained; older transcripts reload from disk.",
     ),
     SettingSpec(
         "chat_view_cache_size", "chat", PREFERENCE, "int",
-        "skynet/ui/chat/render.py", default=3, minimum=0, maximum=3,
+        "skynet/ui/chat/render.py", default=1, minimum=0, maximum=3,
         reset=RESET_DEFAULT, ui_surface="Chat",
         notes="Detached rendered chat views retained for fast switching.",
     ),
@@ -435,6 +428,12 @@ _SPECS = (
         "close_to_tray", "general", PREFERENCE, "bool",
         "skynet/ui/settings/feature.py", default=False, reset=RESET_DEFAULT,
         ui_surface="General",
+    ),
+    SettingSpec(
+        "keep_awake_while_running", "general", PREFERENCE, "bool",
+        "skynet/ui/settings/feature.py", default=True, reset=RESET_DEFAULT,
+        ui_surface="General",
+        notes="Prevent system sleep while agents have runnable work.",
     ),
     SettingSpec(
         "fetch_account_usage", "general", PREFERENCE, "bool",

@@ -47,6 +47,24 @@ def store(profile_home):
 
 
 @pytest.fixture(autouse=True)
+def _disable_real_sleep_inhibitor(monkeypatch):
+    """Keep headless tests from acquiring a real host sleep inhibitor."""
+    from skynet.app import keep_awake as keep_awake_module
+
+    class _DisabledInhibitor:
+        active = False
+
+        def acquire(self):
+            return False
+
+        def release(self):
+            return None
+
+    monkeypatch.setattr(
+        keep_awake_module, "SystemSleepInhibitor", _DisabledInhibitor)
+
+
+@pytest.fixture(autouse=True)
 def _assert_no_leaked_skynet_threads():
     """Fail fast when a test leaves a Skynet thread or non-daemon worker alive."""
     before = {thread.ident for thread in threading.enumerate()}

@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QSystemTrayIcon
 
 from skynet.notifications import NotificationEvent
 from skynet.ui.notifications.base import ActivateCallback, DeliveryPlan
-from skynet.ui.shared.theme import brand_icon, color
+from skynet.ui.shared.theme import brain_icon, color
 
 
 class TrayBackend:
@@ -61,7 +61,7 @@ class TrayBackend:
         if self._tray is None:
             if not self.available():
                 return None
-            tray = QSystemTrayIcon(brand_icon("brain", color("accent"), 32))
+            tray = QSystemTrayIcon(brain_icon(color("accent"), 32))
             tray.setToolTip("Skynet")
             tray.messageClicked.connect(self._activate)
             tray.activated.connect(lambda *_: self._activate())

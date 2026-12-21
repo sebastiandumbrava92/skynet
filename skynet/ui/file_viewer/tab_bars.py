@@ -81,7 +81,7 @@ def build_toolbar(tab, layout):
     toolbar.addWidget(tab.copy_path_button)
     tab.reload_button = QPushButton()
     tab.reload_button.setObjectName("quiet")
-    tab.reload_button.setIcon(icon("history", color("text_muted"), 13))
+    tab.reload_button.setIcon(icon("refresh", color("text_muted"), 13))
     tab.reload_button.setToolTip("Reload file and revisions")
     tab.reload_button.setAccessibleName("Reload file and revisions")
     tab.reload_button.clicked.connect(tab._reload)

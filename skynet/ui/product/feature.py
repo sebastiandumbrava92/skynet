@@ -69,6 +69,7 @@ class ProductFeature(
         session_client_factory=None,
         start_worker=None,
         record_activity=None,
+        work_changed=None,
     ):
         self.parent = parent or host
         self.inspector_factory = inspector_factory
@@ -109,6 +110,7 @@ class ProductFeature(
             session_client_factory=session_client_factory,
             start_worker=start_worker,
             record_activity=record_activity,
+            work_changed=work_changed,
         )
         self._make_children(host)
 
@@ -123,7 +125,7 @@ class ProductFeature(
                             refresh_response_activity, refresh_dashboard,
                             refresh_history, session_runtime,
                             session_client_factory, start_worker,
-                            record_activity):
+                            record_activity, work_changed):
         self.settings = pick(settings, host, "settings", {})
         self.settings_service = pick(settings_service, host, "settings_service", None)
         self.connections = pick(connections, host, "connections", [])
@@ -172,6 +174,7 @@ class ProductFeature(
             lambda worker: host.pool.start(worker))
         self.record_activity = record_activity if record_activity is not None else (
             lambda *args: host.dashboard_feature.record_activity(*args))
+        self.work_changed = work_changed or (lambda: None)
 
     def _make_children(self, host):
         self.file_viewer = (

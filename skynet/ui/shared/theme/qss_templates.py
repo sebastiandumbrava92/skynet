@@ -12,8 +12,6 @@ QFrame#topbar { background: transparent; border: none; border-bottom: 1px solid 
 QLabel { background: transparent; border: none; }
 QLabel#brand { font-size: 20px; font-weight: 650; letter-spacing: 0.6px; }
 QLabel#brandNote { color: $text_faint; font-size: 10px; letter-spacing: 0.3px; }
-QLabel#brandMark { background: $surface_raised; border: 1px solid $border_strong; border-radius: 10px; }
-QLabel#brandMark:hover { background: $surface_hover; border-color: $accent_alt; }
 QLabel#muted, QLabel#dialogNote, QLabel#inspectContextNote { color: $text_muted; font-size: 12px; }
 QLabel#eyebrow, QLabel#dashboardOverline { color: $text_faint; font-size: 10px; font-weight: 600; letter-spacing: 1.6px; }
 QLabel#themeGroupTitle { color: $text_faint; font-size: 10px; font-weight: 600; letter-spacing: 1.2px; }
@@ -189,10 +187,6 @@ QLabel#recentEmptyTitle { color: $text_muted; font-size: 11px; font-weight: 600;
 QLabel#recentEmptyText { color: $text_faint; font-size: 10px; }
 QLabel#recentGroup { color: $text_faint; font-size: 9px; font-weight: 600; padding: 2px 9px 3px; }
 QPushButton#iconButton:checked { background: $accent_soft; border-color: $border_strong; }
-QPushButton#iconChoice { background: $surface; border: 1px solid $border; border-radius: 10px; padding: 0; }
-QPushButton#iconChoice:hover { background: $surface_raised; border-color: $border_strong; }
-QPushButton#iconChoice:checked { background: $accent_soft; border-color: $accent; }
-QPushButton#iconChoice:checked:hover { background: $accent_soft_hover; border-color: $accent; }
 QPushButton#nav, QPushButton#railNav { background: transparent; color: $text_muted; border: 1px solid transparent; border-radius: 7px; padding: 8px 12px; text-align: left; font-size: 13px; font-weight: 500; }
 QPushButton#nav:hover, QPushButton#railNav:hover { background: $surface_alt; color: $text; }
 QPushButton#nav:checked, QPushButton#railNav:checked { background: $sidebar_active; color: $text; }
@@ -333,7 +327,7 @@ QFrame#dashboardHistoryCard { background: $surface; border: 1px solid $border; b
 QFrame#dashboardHistoryCard:hover { background: $surface_hover; border-color: $border_strong; }
 QFrame#dashboardFeatureCard { background: $surface; border: 1px solid $border_strong; border-radius: 14px; }
 QFrame#dashboardFeatureCard:hover { background: $surface_hover; border-color: $border_strong; }
-QLabel#dashboardFeatureOverline { color: $accent_alt; font-size: 9px; font-weight: 700; letter-spacing: 1.6px; }
+QLabel#dashboardFeatureOverline { color: $accent; font-size: 9px; font-weight: 700; letter-spacing: 1.6px; }
 QLabel#dashboardFeatureTitle { color: $text; font-size: 19px; font-weight: 600; letter-spacing: -0.3px; }
 QLabel#dashboardFeaturePreview { color: $text_muted; font-size: 12px; }
 QLabel#dashboardFeatureMeta { color: $text_faint; font-size: 10px; }
@@ -344,7 +338,7 @@ QLabel#dashboardRowPreview { color: $text_muted; font-size: 12px; }
 QLabel#dashboardMeta { color: $text_faint; font-size: 10px; }
 QLabel#dashboardTime { color: $text_faint; font-size: 10px; }
 QLabel#dashboardStatus { color: $text_faint; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 1px 6px; font-size: 9px; font-weight: 600; letter-spacing: 0.2px; }
-QLabel#dashboardStatus[state="active"] { color: $accent_alt; background: $surface_raised; border-color: $border; }
+QLabel#dashboardStatus[state="active"] { color: $accent; background: $surface_raised; border-color: $border; }
 QLabel#dashboardStatus[state="attention"] { color: $warning; background: $warning_bg; border-color: $warning_border; }
 
 QLabel#dashboardHeroTitle { font-size: 30px; font-weight: 500; letter-spacing: -1.2px; }
@@ -375,10 +369,10 @@ QFrame#activeConversation { background: $surface; border: 1px solid $border; bor
 QFrame#activeConversation:hover { background: $surface_hover; border-color: $border_strong; }
 QFrame#activeConversation[state="attention"] { border-color: $warning_border; }
 QFrame#activeConversation[state="attention"]:hover { border-color: $warning; }
-QFrame#activeConversation[state="running"] { border-color: $border_strong; }
+QFrame#activeConversation[state="running"] { border-color: $accent; }
 QLabel#activeConversationTitle { color: $text; font-size: 14px; font-weight: 600; }
 QLabel#activeConversationState { color: $text_muted; background: $surface_raised; border: 1px solid $border; border-radius: 8px; padding: 1px 7px; font-size: 9px; font-weight: 600; letter-spacing: 0.2px; }
-QLabel#activeConversationState[state="running"] { color: $accent_alt; }
+QLabel#activeConversationState[state="running"] { color: $accent; }
 QLabel#activeConversationState[state="attention"] { color: $warning; background: $warning_bg; border-color: $warning_border; }
 QLabel#activeConversationState[state="queued"] { color: $text_faint; }
 QLabel#activeConversationMeta { color: $text_faint; font-size: 10px; }
@@ -394,11 +388,12 @@ QPushButton#speechCancelButton { background: transparent; color: $text_muted; bo
 QPushButton#speechCancelButton:hover { color: $text; background: $surface_alt; border: none; }
 QPushButton#speechCancelButton:disabled { color: $text_disabled; background: transparent; border: none; }
 QProgressBar#speechPrepareProgress, QProgressBar#liveContextMeter { background: $surface_raised; border: none; border-radius: 2px; min-height: 4px; max-height: 4px; }
-QProgressBar#speechPrepareProgress::chunk, QProgressBar#liveContextMeter::chunk { background: $accent_alt; border-radius: 2px; }
+QProgressBar#speechPrepareProgress::chunk { background: $accent_alt; border-radius: 2px; }
+QProgressBar#liveContextMeter::chunk { background: $accent; border-radius: 2px; }
 QProgressBar#speechPrepareProgress[level="warn"]::chunk, QProgressBar#liveContextMeter[level="warn"]::chunk { background: $warning; }
 QProgressBar#speechPrepareProgress[level="danger"]::chunk, QProgressBar#liveContextMeter[level="danger"]::chunk { background: $danger; }
 QProgressBar#activeConversationContextMeter { background: $surface_raised; border: none; border-radius: 2px; min-height: 3px; max-height: 3px; }
-QProgressBar#activeConversationContextMeter::chunk { background: $accent_alt; border-radius: 2px; }
+QProgressBar#activeConversationContextMeter::chunk { background: $accent; border-radius: 2px; }
 QProgressBar#activeConversationContextMeter[level="warn"]::chunk { background: $warning; }
 QProgressBar#activeConversationContextMeter[level="danger"]::chunk { background: $danger; }
 QLabel#dashboardLiveEmpty { color: $text_faint; font-size: 11px; padding: 10px 2px; }
@@ -491,7 +486,7 @@ QTreeWidget#inspectorContextTree::item:hover { background: $surface_alt; }
 QTreeWidget#inspectorContextTree::item:selected { background: $selection; color: $text; }
 QTreeWidget#inspectorContextTree QHeaderView::section { background: transparent; color: $text_faint; border: none; border-bottom: 1px solid $border; padding: 5px 4px; font-size: 10px; }
 QProgressBar#inspectorContextMeter { background: $surface_raised; border: none; border-radius: 3px; min-height: 5px; max-height: 5px; }
-QProgressBar#inspectorContextMeter::chunk { background: $accent_alt; border-radius: 3px; }
+QProgressBar#inspectorContextMeter::chunk { background: $accent; border-radius: 3px; }
 QProgressBar#inspectorContextMeter[level="warn"]::chunk { background: $warning; }
 QProgressBar#inspectorContextMeter[level="danger"]::chunk { background: $danger; }
 QListWidget#inspectorFileList { background: $surface; border: 1px solid $border; border-radius: 10px; padding: 4px; }
@@ -587,13 +582,13 @@ QCheckBox:disabled { color: $text_disabled; }
 QLabel#muted:disabled { color: $text_disabled; }
 QCheckBox::indicator { width: 15px; height: 15px; }
 QProgressBar#contextMeter { background: $surface_raised; border: none; border-radius: 3px; min-height: 5px; max-height: 5px; }
-QProgressBar#contextMeter::chunk { background: $accent_alt; border-radius: 3px; }
+QProgressBar#contextMeter::chunk { background: $accent; border-radius: 3px; }
 QProgressBar#contextMeter[level="warn"]::chunk { background: $warning; }
 QProgressBar#contextMeter[level="danger"]::chunk { background: $danger; }
 QLabel#liveContextText { color: $text_faint; font-size: 10px; min-width: 24px; }
 QLabel#dashboardContextText { color: $text_faint; font-size: 10px; }
 QProgressBar#dashboardContextMeter { background: $surface_raised; border: none; border-radius: 2px; min-height: 4px; max-height: 4px; }
-QProgressBar#dashboardContextMeter::chunk { background: $accent_alt; border-radius: 2px; }
+QProgressBar#dashboardContextMeter::chunk { background: $accent; border-radius: 2px; }
 QProgressBar#dashboardContextMeter[level="warn"]::chunk { background: $warning; }
 QProgressBar#dashboardContextMeter[level="danger"]::chunk { background: $danger; }
 QProgressBar#usageMeter { background: $surface_raised; border: none; border-radius: 3px; min-height: 7px; max-height: 7px; }
@@ -1073,7 +1068,7 @@ QFrame#activeConversation[state="attention"] {
     border-color: $warning_border;
 }
 QFrame#activeConversation[state="running"] {
-    border-color: $accent_alt;
+    border-color: $accent;
 }
 QFrame#divider, QFrame#vDivider {
     background: $border;
@@ -1158,7 +1153,7 @@ QPushButton#primary {
 QPushButton#sidebarNewChat {
     border-radius: 20px;
 }
-QPushButton#iconButton, QPushButton#iconChoice,
+QPushButton#iconButton,
 QPushButton#filterChip, QPushButton#historyFilter,
 QPushButton#choiceChip {
     border-radius: 12px;

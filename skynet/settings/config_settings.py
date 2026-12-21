@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from skynet.notifications import NOTIFICATION_EVENT_KEYS
 from skynet.platform.appearance import DEFAULT_THEME, normalize_theme_name
-from skynet.platform.brand import normalize_brand_icon
 from skynet.settings.composer_glow import normalize_composer_glow_style
 from skynet.settings.composer_layout import normalize_composer_context_placement
 from skynet.settings.config_constants import (
@@ -244,9 +243,9 @@ def _cfg_apply_general(value):
     value["chat_summarize_include_thinking"] = _cfg_bool(
         value.get("chat_summarize_include_thinking"), True)
     value["chat_transcript_cache_size"] = _cfg_integer(
-        value.get("chat_transcript_cache_size"), -1, -1, 8)
+        value.get("chat_transcript_cache_size"), 2, 1, 8)
     value["chat_view_cache_size"] = _cfg_integer(
-        value.get("chat_view_cache_size"), 3, 0, 3)
+        value.get("chat_view_cache_size"), 1, 0, 3)
     value["chat_initial_messages"] = _cfg_integer(
         value.get("chat_initial_messages"), 12, 6, 48)
     value["file_viewer_restore_tabs"] = _cfg_bool(
@@ -294,6 +293,8 @@ def _cfg_apply_general(value):
     value["send_key"] = send_key if send_key in SEND_KEYS else "enter"
     value["start_minimized"] = _cfg_bool(value.get("start_minimized"), False)
     value["close_to_tray"] = _cfg_bool(value.get("close_to_tray"), False)
+    value["keep_awake_while_running"] = _cfg_bool(
+        value.get("keep_awake_while_running"), True)
     value["fetch_account_usage"] = _cfg_bool(value.get("fetch_account_usage"), False)
     value["language"] = _cfg_locale(value.get("language"))
     value["save_history"] = _cfg_bool(value.get("save_history"), True)
@@ -461,7 +462,8 @@ def _cfg_file_viewer_recent(value):
 def _cfg_apply_appearance(value):
     appearance = _cfg_text(value.get("appearance"), DEFAULT_THEME)
     value["appearance"] = normalize_theme_name(appearance)
-    value["brand_icon"] = normalize_brand_icon(value.get("brand_icon"))
+    # Retired: the brain mark is fixed. Drop legacy brand selections.
+    value.pop("brand_icon", None)
     sort = _cfg_text(value.get("history_sort"), "newest")
     value["history_sort"] = sort if sort in ("newest", "oldest", "title") else "newest"
     value["desktop_notifications"] = _cfg_bool(value.get("desktop_notifications"), True)

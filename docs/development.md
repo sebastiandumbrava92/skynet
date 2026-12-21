@@ -83,16 +83,18 @@ QT_QPA_PLATFORM=offscreen python -m skynet --data-dir /tmp/skynet-headless
 
 ## Brand assets
 
-Runtime icons are inline SVG geometry in `skynet/ui/shared/theme`. Brand marks
-live in their own table in `theme/brand_marks.py` and are resolved with
-`brand_icon_pixmap()`/`brand_icon()`; never register them as functional icons.
-After changing a brand mark, regenerate the design exports:
+Runtime icons are inline SVG geometry in `skynet/ui/shared/theme`. The fixed
+brain mark lives in `theme/brain_icon.py` and is resolved with
+`brain_icon_pixmap()`/`brain_icon()`; never register it in the functional icon
+table. The animated sidebar mark lives in
+`skynet/ui/shared/widgets/brain_mark.py`. After changing the mark, regenerate
+the design exports:
 
 ```bash
 QT_QPA_PLATFORM=offscreen python design/render_preview.py
 ```
 
-The script writes standalone SVGs and light/dark contact sheets to
+The script writes `design/brand/brain.svg` and light/dark contact sheets to
 `design/brand/`. See [branding](branding.md).
 
 ## Debugging

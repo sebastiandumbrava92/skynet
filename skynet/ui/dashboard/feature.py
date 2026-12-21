@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
-    QLabel,
     QListWidget,
     QPushButton,
     QScrollArea,
@@ -36,8 +35,8 @@ from skynet.ui.ports.host_adapters import (
     HostToastSink,
 )
 from skynet.ui.shared.theme import color as theme_color
-from skynet.ui.shared.theme import icon, icon_pixmap
-from skynet.ui.shared.widgets.components import label
+from skynet.ui.shared.theme import icon
+from skynet.ui.shared.widgets.components import label, theme_icon_label
 from skynet.ui.shared.widgets.conversation_list import ConversationList, ConversationPage
 from skynet.ui.shared.widgets.dashboard_cards import DashboardCards
 
@@ -212,10 +211,9 @@ class DashboardFeature:
         empty_layout.setContentsMargins(8, 18, 8, 18)
         empty_layout.setSpacing(6)
         empty_layout.addStretch(1)
-        empty_icon = QLabel()
+        empty_icon = theme_icon_label("message", 23, "accent", 1.5)
         empty_icon.setObjectName("statIcon")
         empty_icon.setFixedSize(50, 50)
-        empty_icon.setPixmap(icon_pixmap("message", 23, theme_color("accent"), 1.5))
         empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
         empty_title = label("No conversations this session", "sectionTitle")

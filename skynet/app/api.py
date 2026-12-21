@@ -10,14 +10,13 @@ from PySide6.QtWidgets import QApplication
 
 from skynet.app.cli import build_parser
 from skynet.app.window import SkynetWindow
-from skynet.platform.brand import DEFAULT_BRAND_ICON
 from skynet.platform.logging import (
     _redacted_traceback,
     configure_logging,
     install_excepthook,
 )
 from skynet.platform.redaction import redact_text
-from skynet.ui.shared.theme import SkynetStyle, build_stylesheet, icon
+from skynet.ui.shared.theme import SkynetStyle, brain_icon, build_stylesheet
 from skynet.ui.shared.theme import color as theme_color
 from skynet.version import __version__
 
@@ -42,7 +41,7 @@ def _ensure_application(qt_argv):
     app.setOrganizationName("Skynet")
     app.setApplicationVersion(__version__)
     app.setStyle(SkynetStyle("Fusion"))
-    app.setWindowIcon(icon(DEFAULT_BRAND_ICON, theme_color("accent"), 48))
+    app.setWindowIcon(brain_icon(theme_color("accent"), 48))
     return app
 
 

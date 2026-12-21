@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from skynet.ui.shared.theme import color, icon_pixmap
-from skynet.ui.shared.widgets.components import ElidedLabel, label
+from skynet.ui.shared.theme import color
+from skynet.ui.shared.widgets.components import ElidedLabel, label, set_theme_icon
 
 
 def _relative_text(created):
@@ -89,7 +89,7 @@ class ActivityRow(QFrame):
             icon_name, tint = 'x', 'danger'
         else:
             icon_name, tint = 'check', 'success'
-        self.mark.setPixmap(icon_pixmap(icon_name, 14, color(tint), 1.5))
+        set_theme_icon(self.mark, icon_name, 14, tint, 1.5)
         self.title.setText(str(event.get('title') or 'Activity'))
         detail = chat_title or str(event.get('model') or '')
         self.meta.setText(detail)

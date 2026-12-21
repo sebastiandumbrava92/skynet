@@ -226,7 +226,7 @@ class RecentsFeature:
             'Clear the Recent Chats list? Conversations will stay in History.',
             confirm_text='Clear',
             cancel_text='Cancel',
-            icon_name='history',
+            icon_name='recents',
         )
         if not confirmed:
             return False

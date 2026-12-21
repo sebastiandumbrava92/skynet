@@ -72,6 +72,11 @@ def test_transcript_presentation_defaults_and_coercion():
     assert default_for("chat_summarize_include_thinking") is True
     assert default_for("chat_hide_turn_summary") is True
     assert default_for("chat_truncate_prompts") is True
+    assert default_for("chat_transcript_cache_size") == 2
+    assert default_for("chat_view_cache_size") == 1
+    assert coerce("chat_transcript_cache_size", -1) == 1
+    assert coerce("chat_transcript_cache_size", 99) == 8
+    assert coerce("chat_view_cache_size", 99) == 3
     assert coerce("chat_truncate_prompts", False) is False
     assert coerce("chat_collapse_work", True) is True
     assert coerce("chat_summarize_actions", False) is False

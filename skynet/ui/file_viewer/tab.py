@@ -1216,7 +1216,7 @@ class FileViewerTab(QWidget):
         self.next_change_button.setIcon(
             icon("chevron-down", color("text_muted"), 13))
         self.copy_path_button.setIcon(icon("copy", color("text_muted"), 13))
-        self.reload_button.setIcon(icon("history", color("text_muted"), 13))
+        self.reload_button.setIcon(icon("refresh", color("text_muted"), 13))
         self.external_button.setIcon(icon("arrow-up-right", color("text_muted"), 13))
         if self._selected_index >= 0:
             self._show_index(self._selected_index)

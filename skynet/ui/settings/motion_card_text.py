@@ -62,11 +62,13 @@ class _MotionCardText(QWidget):
         self._preview_loop = True
         self._intensity = 1.0
         self._extreme = False
+        self._highlight_color_input = normalize_motion_color("accent")
         self._highlight_color = QColor(color("accent"))
         self._highlight_gradient = False
         self._highlight_glow = False
         self._highlight_strength = 1.0
         self._glyph_effect = GlyphEffect.NONE.value
+        self._glyph_color_input = normalize_glyph_color("accent")
         self._glyph_color = QColor(color("accent"))
         self._motion_kind = "fade"
         self._enter_ms = _CHAR_ENTER_MS
@@ -116,17 +118,30 @@ class _MotionCardText(QWidget):
         self._timer.start()
         self.update()
 
+    def _apply_highlight_color(self):
+        normalized = self._highlight_color_input
+        self._highlight_gradient = normalized == GRADIENT_COLOR
+        self._highlight_glow = normalized == GLOW_COLOR
+        anchor = "accent" if (
+            self._highlight_gradient or self._highlight_glow) else normalized
+        self._highlight_color = motion_qcolor(anchor)
+
+    def _apply_glyph_color(self):
+        self._glyph_color = motion_qcolor(self._glyph_color_input)
+
     def _set_colors(self, color_value, glyph_effect, glyph_color):
         if color_value is not None:
-            normalized = normalize_motion_color(color_value)
-            self._highlight_gradient = normalized == GRADIENT_COLOR
-            self._highlight_glow = normalized == GLOW_COLOR
-            anchor = "accent" if (
-                self._highlight_gradient or self._highlight_glow) else normalized
-            self._highlight_color = motion_qcolor(anchor)
+            self._highlight_color_input = normalize_motion_color(color_value)
+            self._apply_highlight_color()
         self._glyph_effect = normalize_glyph_effect(glyph_effect)
         if glyph_color is not None:
-            self._glyph_color = motion_qcolor(normalize_glyph_color(glyph_color))
+            self._glyph_color_input = normalize_glyph_color(glyph_color)
+            self._apply_glyph_color()
+
+    def refresh_theme(self):
+        self._apply_highlight_color()
+        self._apply_glyph_color()
+        self.update()
 
     def _set_strength(self, intensity, extreme):
         try:

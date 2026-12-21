@@ -41,6 +41,7 @@ class GenerationController:
         notify_completion, render_chat_list, render_dashboard, refresh_queue,
         dispatch_queued, defer,
         turn_registry=None, compaction_finished=None, compaction_failed=None,
+        work_changed=None,
     ):
         self.requests = turns if turns is not None else TurnStore()
         self.workers = workers if workers is not None else {}
@@ -63,6 +64,7 @@ class GenerationController:
         self.turns = turn_registry if turn_registry is not None else TurnRegistry()
         self.compaction_finished = compaction_finished
         self.compaction_failed = compaction_failed
+        self.work_changed = work_changed or (lambda: None)
 
     def finish(self, request_id, outcome=None):
         outcome = outcome or TerminalOutcome()
@@ -76,7 +78,8 @@ class GenerationController:
             self.workers.pop(request_id, None)
             self.surface.discard_stream(request_id)
             self.surface.release_request(request_id)
-            return
+            self.work_changed()
+            return TurnOutcome.DISCARDED
 
         turn = self.turns.get(request_id)
         if turn is None or not turn.terminal:
@@ -92,7 +95,8 @@ class GenerationController:
             self.workers.pop(request_id, None)
             self.surface.discard_stream(request_id)
             self.surface.release_request(request_id)
-            return
+            self.work_changed()
+            return TurnOutcome.DISCARDED
 
         command = transition.commands[0]
         resolved = command.outcome
@@ -105,7 +109,8 @@ class GenerationController:
             self.save()
             if self.surface.active_chat_id() == request.get("chat_id"):
                 self.surface.render_chat()
-            return
+            self.work_changed()
+            return resolved
 
         status = "" if resolved is TurnOutcome.COMPLETED else resolved.value
         if command.turn.kind is TurnKind.COMPACT:
@@ -136,7 +141,8 @@ class GenerationController:
             if chat_id:
                 self.defer(lambda cid=chat_id: self.dispatch_queued(cid))
             self.refresh_queue()
-            return
+            self.work_changed()
+            return resolved
         final_outcome = TerminalOutcome(
             kind=resolved.value, error=command.error)
         self.finalize_subagents(request, status)
@@ -147,12 +153,14 @@ class GenerationController:
         self.turns.pop(request_id)
         self.surface.discard_stream(request_id)
         if not request:
-            return
+            self.work_changed()
+            return resolved
         self._finish_tools(request, status)
         self.finalize_execution_steps(request)
         chat = next((item for item in self.chats if item["id"] == request["chat_id"]), None)
         if not chat:
-            return
+            self.work_changed()
+            return resolved
         message, profile = self._message_for_request(
             request, final_outcome, status, request_id=request_id)
         queued_after_assistant = self._append_message(
@@ -172,6 +180,8 @@ class GenerationController:
         if request.get("kind") == "chat":
             self.defer(lambda cid=chat["id"]: self.dispatch_queued(cid))
         self.refresh_queue()
+        self.work_changed()
+        return resolved
 
     @staticmethod
     def _dismiss_open_forms(request, worker, reason=""):

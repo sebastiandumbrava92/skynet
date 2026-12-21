@@ -9,6 +9,10 @@ from PySide6.QtCore import QPoint, QTimer
 from skynet.chat import is_cancelled_queue_message, is_pending_queue_message
 from skynet.domain.chat_data import thinking_for_message
 
+# Keep the minimap to the newest disk page for paged transcripts. Asking for a
+# wider window materializes every page of shorter conversations on first open.
+MINIMAP_PAGED_MESSAGES = 32
+
 
 class ChatTurnMixin:
     @staticmethod
@@ -150,7 +154,8 @@ class ChatTurnMixin:
         window = getattr(messages, "window", None)
         if callable(window):
             total = len(messages)
-            messages = window(max(0, total - 128), total)
+            messages = window(
+                max(0, total - MINIMAP_PAGED_MESSAGES), total)
         _request_id, request = (
             self.request_for_chat(chat['id']) if chat else (None, None))
         running = bool(request and request.get('kind') in ('chat', 'watch'))

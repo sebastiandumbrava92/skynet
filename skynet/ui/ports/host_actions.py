@@ -585,6 +585,35 @@ class HostPageActions(HostProductActions):
 class HostRuntimeActions(HostPageActions):
     """Chat-page actions the runtime mixins invoke."""
 
+    def set_brain_activity(self, rate, active=None):
+        """Feed aggregate output tokens/second and active-run presence."""
+        shell = getattr(self._host, "shell_feature", None)
+        setter = getattr(shell, "set_brain_activity", None)
+        if callable(setter):
+            setter(rate, active=active)
+
+    def finish_brain_activity(self):
+        """Play the brain mark's completion wave."""
+        shell = getattr(self._host, "shell_feature", None)
+        setter = getattr(shell, "finish_brain_activity", None)
+        if callable(setter):
+            setter()
+
+    def error_brain_activity(self):
+        """Play the brain mark's failure flash."""
+        shell = getattr(self._host, "shell_feature", None)
+        setter = getattr(shell, "error_brain_activity", None)
+        if callable(setter):
+            setter()
+
+    def set_brain_state(self, state):
+        """Compatibility bridge for terminal brain transitions."""
+        normalized = str(state or "idle").strip().lower()
+        if normalized == "done":
+            self.finish_brain_activity()
+        elif normalized == "error":
+            self.error_brain_activity()
+
     def scroll_repaint_batch(self, widget):
         """Batch a synchronous widget mutation as one scroll repaint.
 

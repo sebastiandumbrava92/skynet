@@ -220,6 +220,9 @@ class MirrorWindow(QDialog):
             area = getattr(page, "chat_area", None)
             if (area is not None and watched is area
                     and event.type() == QEvent.Type.Resize):
+                sync_lane = getattr(page, "sync_chat_side_lane", None)
+                if callable(sync_lane):
+                    sync_lane()
                 overlay = getattr(page, "subagent_overlay", None)
                 if overlay is not None and overlay.isVisible():
                     self.host.resize_subagent_overlay()
@@ -320,14 +323,19 @@ class MirrorWindow(QDialog):
             chrome.refresh()
         self.host.reset_control_signatures()
         self.host.refresh_header()
-        refresh_theme_icons(self.surface)
+        refresh_theme_icons(self)
+        motion = getattr(self.host, "motion", None)
+        refresh_motion = getattr(motion, "refresh_theme", None)
+        if callable(refresh_motion):
+            refresh_motion()
         for widget in (
                 getattr(self.view, "inspect_button", None),
                 getattr(self.view, "context_button", None),
                 getattr(self.view, "send_button", None),
                 getattr(self.view, "stop_button", None),
                 getattr(self.view, "mic_button", None),
-                getattr(self.view, "signal_bars", None)):
+                getattr(self.view, "signal_bars", None),
+                getattr(self.view, "empty_chat_mark", None)):
             refresh = getattr(widget, "refresh_theme", None)
             if callable(refresh):
                 refresh()

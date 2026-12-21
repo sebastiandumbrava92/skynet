@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from skynet.ui.shared.theme import (
-    color,
     icon_pixmap,
+    resolve_tint,
 )
 
 
@@ -179,19 +179,29 @@ def scrollable(widget):
     return area
 
 
+def set_theme_icon(widget, icon_name, size=16, tint="text_muted", dpr=1.5):
+    """Attach a palette token to ``widget`` and paint its current pixmap.
+
+    Keeping the icon name and tint role on the label lets the central theme
+    refresh rebuild it after every palette switch, regardless of when the
+    owning page was constructed. Explicit non-token colours stay literal.
+    """
+    value, role = resolve_tint(tint, "text_muted")
+    widget.setProperty("skynetIconName", str(icon_name))
+    widget.setProperty("skynetIconSize", int(size))
+    widget.setProperty("skynetIconTint", role or value)
+    widget.setProperty("skynetIconDpr", float(dpr))
+    refresh_theme_icon(widget)
+    return widget
+
+
 def theme_icon_label(icon_name, size=16, tint="text_muted", dpr=1.5):
     """Build a label that repaints its icon when the theme changes.
 
     Qt labels keep the pixmap they were given, so an icon built with the old
     palette would otherwise outlive the theme that colored it.
     """
-    mark = QLabel()
-    mark.setProperty("skynetIconName", str(icon_name))
-    mark.setProperty("skynetIconSize", int(size))
-    mark.setProperty("skynetIconTint", str(tint))
-    mark.setProperty("skynetIconDpr", float(dpr))
-    refresh_theme_icon(mark)
-    return mark
+    return set_theme_icon(QLabel(), icon_name, size, tint, dpr)
 
 
 def refresh_theme_icon(widget):
@@ -203,22 +213,18 @@ def refresh_theme_icon(widget):
         size = int(widget.property("skynetIconSize") or 16)
         tint = str(widget.property("skynetIconTint") or "text_muted")
         dpr = float(widget.property("skynetIconDpr") or 1.5)
-        widget.setPixmap(icon_pixmap(name, size, color(tint), dpr))
-    except RuntimeError:
+        value, _role = resolve_tint(tint, "text_muted")
+        widget.setPixmap(icon_pixmap(name, size, value, dpr))
+    except (RuntimeError, TypeError, ValueError):
         pass
 
 
 def refresh_theme_icons(root):
-    """Recolor every themed icon label below ``root`` for the active theme."""
+    """Recolor themed icon labels and registered icon widgets below ``root``."""
     if root is None:
         return
-    try:
-        labels = root.findChildren(QLabel)
-    except RuntimeError:
-        return
-    for widget in labels:
-        if widget.property("skynetIconName"):
-            refresh_theme_icon(widget)
+    from skynet.ui.shared.theme import refresh_themed_icons
+    refresh_themed_icons(root)
 
 
 def card_heading(icon_name, title):

@@ -14,8 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from skynet.ui.shared.theme import color, icon_pixmap
-from skynet.ui.shared.widgets.components import BusySpinner, ElidedLabel
+from skynet.ui.shared.widgets.components import BusySpinner, ElidedLabel, set_theme_icon
 from skynet.ui.shared.widgets.composer import Composer
 
 
@@ -325,7 +324,7 @@ class AttentionCard(QFrame):
         critical = self._variant in ('approval', 'failure')
         icon_name = 'x' if self._variant == 'failure' else 'alert'
         tint = 'danger' if self._variant == 'failure' else 'warning'
-        self.mark.setPixmap(icon_pixmap(icon_name, 16, color(tint), 1.5))
+        set_theme_icon(self.mark, icon_name, 16, tint, 1.5)
         if self.property('severity') != ('critical' if critical else 'normal'):
             self.setProperty('severity', 'critical' if critical else 'normal')
             _repolish(self)
@@ -338,8 +337,8 @@ class AttentionCard(QFrame):
 
     def apply_theme(self):
         failure = self._variant == 'failure'
-        self.mark.setPixmap(icon_pixmap(
-            'x' if failure else 'alert', 16,
-            color('danger' if failure else 'warning'), 1.5))
+        set_theme_icon(
+            self.mark, 'x' if failure else 'alert', 16,
+            'danger' if failure else 'warning', 1.5)
 
 

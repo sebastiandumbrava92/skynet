@@ -25,7 +25,14 @@ from skynet.ui.inspector.search import InspectorSearchDialog
 from skynet.ui.inspector.shell import ShellView
 from skynet.ui.inspector.subagents import SubagentsView
 from skynet.ui.inspector.trace import TraceView
-from skynet.ui.shared.theme import color, icon, text_scale, theme_name
+from skynet.ui.shared.theme import (
+    color,
+    icon,
+    text_scale,
+    theme_name,
+    theme_palette,
+)
+from skynet.ui.shared.widgets.components import refresh_theme_icons
 from skynet.ui.shared.window_chrome import install_window_chrome
 
 
@@ -377,6 +384,8 @@ class InspectorWindow(QDialog):
         if not force and self._applied_theme == token:
             return
         self._applied_theme = token
+        self.setPalette(theme_palette(theme_name()))
+        refresh_theme_icons(self)
         self.activity.apply_theme()
         self.shell.apply_theme()
         self.graph.apply_theme()

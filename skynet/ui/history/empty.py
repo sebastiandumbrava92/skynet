@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QPushButton, QVBoxLayout
 
 from skynet.ui.shared.theme import color as theme_color
-from skynet.ui.shared.theme import icon, icon_pixmap
-from skynet.ui.shared.widgets.components import label
+from skynet.ui.shared.theme import icon
+from skynet.ui.shared.widgets.components import label, theme_icon_label
 
 
 def build_history_empty(owner, layout):
@@ -18,10 +18,9 @@ def build_history_empty(owner, layout):
     empty_layout.setContentsMargins(24, 36, 24, 36)
     empty_layout.setSpacing(8)
     empty_layout.addStretch(1)
-    empty_icon = QLabel()
+    empty_icon = theme_icon_label("history", 25, "accent", 1.5)
     empty_icon.setObjectName("statIcon")
     empty_icon.setFixedSize(54, 54)
-    empty_icon.setPixmap(icon_pixmap("history", 25, theme_color("accent"), 1.5))
     empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
     empty_layout.addWidget(empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
     owner.history_empty_title = label("No conversations yet", "sectionTitle")

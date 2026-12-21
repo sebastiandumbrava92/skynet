@@ -36,7 +36,7 @@ from skynet.ui.models.options import ModelOptionsEditor
 from skynet.ui.models.state import ModelsState
 from skynet.ui.ports.host_adapters import HostPageActions, HostPersistence, HostStatusSink
 from skynet.ui.shared.theme import color as theme_color
-from skynet.ui.shared.theme import icon, icon_pixmap, provider_icon
+from skynet.ui.shared.theme import icon, provider_icon_name
 from skynet.ui.shared.widgets.components import (
     ElidedLabel,
     badge,
@@ -44,6 +44,8 @@ from skynet.ui.shared.widgets.components import (
     label,
     scrollable,
     section_heading,
+    set_theme_icon,
+    theme_icon_label,
 )
 from skynet.ui.shared.widgets.selectors import Dropdown, compact_dropdown
 
@@ -468,8 +470,9 @@ class ModelsFeature:
             mark = QLabel()
             mark.setFixedSize(16, 16)
             mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            mark.setPixmap(provider_icon(
-                profile.get("provider", ""), theme_color("text_muted"), 14).pixmap(14, 14))
+            set_theme_icon(
+                mark, provider_icon_name(profile.get("provider", "")),
+                14, "text_muted", 1.0)
             head.addWidget(mark)
             head.addWidget(label(profile["name"], "groupTitle"))
             model_word = "model" if count == 1 else "models"
@@ -580,10 +583,9 @@ class ModelsFeature:
         empty_layout = QVBoxLayout(empty)
         empty_layout.setContentsMargins(24, 24, 24, 24)
         empty_layout.setSpacing(8)
-        mark = QLabel()
+        mark = theme_icon_label("search" if query else "cpu", 22, "accent", 1.5)
         mark.setObjectName("statIcon")
         mark.setFixedSize(48, 48)
-        mark.setPixmap(icon_pixmap("search" if query else "cpu", 22, theme_color("accent"), 1.5))
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(mark, 0, Qt.AlignmentFlag.AlignHCenter)
         title = label("No matching models" if query else "No models discovered", "sectionTitle")

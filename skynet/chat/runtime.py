@@ -62,6 +62,7 @@ class ChatRuntimeFeature(
         form_requested=None,
         form_updated=None,
         request_phase=None,
+        work_changed=None,
         estimate_context=None,
         inspector_changed=None,
         inbox=None,
@@ -105,6 +106,7 @@ class ChatRuntimeFeature(
             form_requested=form_requested,
             form_updated=form_updated,
             request_phase=request_phase,
+            work_changed=work_changed,
             estimate_context=estimate_context,
             inspector_changed=inspector_changed,
         )
@@ -146,7 +148,8 @@ class ChatRuntimeFeature(
                         finish_generation, render_chat, refresh_queue,
                         render_chat_list, render_dashboard, load_chat,
                         notify_needs_input, form_requested, form_updated,
-                        request_phase, estimate_context, inspector_changed):
+                        request_phase, work_changed, estimate_context,
+                        inspector_changed):
         self.request_for_chat = request_for_chat if request_for_chat is not None else (
             lambda chat_id: host.workspace_feature.request_for_chat(chat_id))
         self.active_chat = active_chat if active_chat is not None else (
@@ -172,6 +175,7 @@ class ChatRuntimeFeature(
         self.form_requested = form_requested or host.product_feature.on_form_requested
         self.form_updated = form_updated or host.product_feature.on_form_updated
         self.request_phase = request_phase or host.product_feature.on_request_phase
+        self.work_changed = work_changed or (lambda: None)
         self.estimate_context = estimate_context or host.workspace_feature.estimate_chat_context
         self.inspector_changed = inspector_changed if inspector_changed is not None else (
             lambda: host.product_feature.inspector_activity_changed())
@@ -323,6 +327,10 @@ class ChatRuntimeFeature(
         if self._ensure_turn(request_id) is None:
             return None
         return self.turn_registry.dispatch(request_id, event)
+
+    def notify_work_changed(self):
+        """Public feature API: signal that runnable agent work changed."""
+        self.work_changed()
 
     def connect_session_worker(self, worker, finished, stopped):
         """Bind watch events to their runtime and Product owners."""
@@ -579,6 +587,7 @@ class ChatRuntimeFeature(
         worker.signals.subagent_event.connect(self._on_subagent_follow_event)
         worker.signals.finished.connect(self._on_subagent_follow_finished)
         host.subagent_followers[follower_id] = worker
+        self.notify_work_changed()
         states = host.subagent_follows.setdefault(chat_id, {})
         for child in children:
             session_id = child.get('id') if isinstance(child, dict) else ''
@@ -597,6 +606,7 @@ class ChatRuntimeFeature(
         worker = host.subagent_followers.pop(follower_id, None)
         if worker is None:
             return
+        self.notify_work_changed()
         chat_id = getattr(worker, 'chat_id', '')
         if chat_id:
             self._persist_subagents(chat_id)
@@ -604,11 +614,15 @@ class ChatRuntimeFeature(
     def _cancel_subagent_follows(self, chat_id):
         host = self.host
         host.subagent_follows.pop(chat_id, None)
+        removed = False
         for follower_id, worker in list(
                 getattr(host, 'subagent_followers', {}).items()):
             if getattr(worker, 'chat_id', '') == chat_id:
                 worker.cancel()
                 host.subagent_followers.pop(follower_id, None)
+                removed = True
+        if removed:
+            self.notify_work_changed()
 
     def _interrupt_subagent(self, session_id):
         host = self.host

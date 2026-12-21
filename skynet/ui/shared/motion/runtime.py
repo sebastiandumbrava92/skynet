@@ -117,6 +117,30 @@ class MotionDirector(RevealSetupMixin, AppendRevealMixin, HandoffFadeMixin, QObj
         if not resolved.interface_enabled:
             self.cancel()
 
+    def refresh_theme(self):
+        """Recolour active snapshot overlays after the theme palette changes."""
+        for token in list(self._tokens.values()):
+            overlay = getattr(token, "overlay", None)
+            refresh = getattr(overlay, "refresh_theme", None)
+            if callable(refresh):
+                try:
+                    refresh()
+                except RuntimeError:
+                    continue
+        self._refresh_theme_fades()
+
+    def _refresh_theme_fades(self):
+        for record in list(getattr(self, "_fading", {}).values()):
+            if not isinstance(record, tuple) or len(record) < 2:
+                continue
+            overlay = record[1]
+            refresh = getattr(overlay, "refresh_theme", None)
+            if callable(refresh):
+                try:
+                    refresh()
+                except RuntimeError:
+                    continue
+
     def _setting_changed(self, _domain, key):
         if key in MOTION_SETTING_KEYS:
             self.refresh()

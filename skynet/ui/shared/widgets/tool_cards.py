@@ -18,7 +18,7 @@ from skynet.domain.chat_data import (
     turn_completion_text,
     turn_summary_metrics_text,
 )
-from skynet.ui.shared.theme import color, icon_pixmap
+from skynet.ui.shared.theme import color
 from skynet.ui.shared.widgets.components import (
     CopyGlyphButton,
     ElidedLabel,
@@ -31,6 +31,7 @@ from skynet.ui.shared.widgets.components import (
     reserve_expand_space,
     save_duration,
     set_expand_icon,
+    theme_icon_label,
 )
 from skynet.ui.shared.widgets.diff_widgets import DiffView
 from skynet.ui.shared.widgets.scroll_repaint import scroll_repaint_batch
@@ -403,8 +404,7 @@ class TurnSummary(QFrame):
         header = QHBoxLayout()
         header.setSpacing(7)
         if show_title:
-            mark = QLabel()
-            mark.setPixmap(icon_pixmap('layers', 14, color('accent'), 1.5))
+            mark = theme_icon_label('layers', 14, 'accent', 1.5)
             header.addWidget(mark)
             title = QLabel('Turn summary')
             title.setObjectName('eventTitle')

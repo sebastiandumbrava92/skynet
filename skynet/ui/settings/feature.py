@@ -233,6 +233,16 @@ class SettingsFeature(
         behavior.addWidget(label(
             "Hidden windows keep working. Quit from the tray to exit.",
             muted=True))
+        self.keep_awake_check = QCheckBox(
+            "Keep computer awake while agents are running")
+        self.keep_awake_check.setChecked(
+            bool(self.settings.get("keep_awake_while_running", True)))
+        self.keep_awake_check.toggled.connect(self._window_behavior_changed)
+        behavior.addWidget(self.keep_awake_check)
+        behavior.addWidget(label(
+            "Prevents sleep during active agent work, even with the lid closed. "
+            "The screen may still lock or turn off, and the battery drains faster.",
+            muted=True))
         language_row = QHBoxLayout()
         language_label = QLabel("Language")
         self.language_combo = compact_dropdown(Dropdown())
@@ -549,6 +559,9 @@ class SettingsFeature(
             "start_minimized", bool(self.start_minimized_check.isChecked()), save="none")
         enabled = bool(self.close_to_tray_check.isChecked())
         self.settings_service.set("close_to_tray", enabled, save="none")
+        self.settings_service.set(
+            "keep_awake_while_running",
+            bool(self.keep_awake_check.isChecked()), save="none")
         if enabled:
             if not self.actions.ensure_app_tray():
                 self.status.show(

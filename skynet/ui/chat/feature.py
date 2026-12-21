@@ -467,7 +467,6 @@ class ChatPageFeature(
 
 
     def _reset_conversation_search(self, *args, **kwargs):
-        self._drop_all_chat_views()
         return self.search._reset_conversation_search(*args, **kwargs)
 
 

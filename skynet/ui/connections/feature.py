@@ -23,7 +23,7 @@ from skynet.settings import normalize_http_url
 from skynet.ui.connections.state import ConnectionsState
 from skynet.ui.ports.host_adapters import HostPageActions, HostPersistence, HostStatusSink
 from skynet.ui.shared.theme import color as theme_color
-from skynet.ui.shared.theme import icon, icon_pixmap, provider_icon
+from skynet.ui.shared.theme import icon, provider_icon_name
 from skynet.ui.shared.widgets.components import (
     ElidedLabel,
     badge,
@@ -31,6 +31,8 @@ from skynet.ui.shared.widgets.components import (
     label,
     section_heading,
     section_layout,
+    set_theme_icon,
+    theme_icon_label,
 )
 from skynet.ui.shared.widgets.dialogs import ConnectionDialog, confirm_action
 
@@ -201,10 +203,9 @@ class ConnectionsFeature:
         empty_layout = QVBoxLayout(empty)
         empty_layout.setContentsMargins(24, 24, 24, 24)
         empty_layout.setSpacing(8)
-        mark = QLabel()
+        mark = theme_icon_label("wifi", 22, "accent", 1.5)
         mark.setObjectName("statIcon")
         mark.setFixedSize(48, 48)
-        mark.setPixmap(icon_pixmap("wifi", 22, theme_color("accent"), 1.5))
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(mark, 0, Qt.AlignmentFlag.AlignHCenter)
         title = label("No connections yet", "sectionTitle")
@@ -239,7 +240,9 @@ class ConnectionsFeature:
         mark.setObjectName("statIcon")
         mark.setFixedSize(32, 32)
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setPixmap(provider_icon(profile.get("provider", ""), theme_color("accent"), 18).pixmap(18, 18))
+        set_theme_icon(
+            mark, provider_icon_name(profile.get("provider", "")),
+            18, "accent", 1.0)
         head.addWidget(mark)
         title = ElidedLabel(profile["name"])
         title.setObjectName("rowTitle")

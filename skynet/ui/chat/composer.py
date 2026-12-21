@@ -28,14 +28,14 @@ from skynet.platform.files import (
     context_snapshot,
 )
 from skynet.ui.shared.theme import color as theme_color
-from skynet.ui.shared.theme import icon_button, icon_pixmap
+from skynet.ui.shared.theme import icon_button
 from skynet.ui.shared.widgets.attachments import (
     attachment_icon_name,
     attachment_kind,
     attachment_size,
     format_size,
 )
-from skynet.ui.shared.widgets.components import DismissButton, ElidedLabel, label
+from skynet.ui.shared.widgets.components import DismissButton, ElidedLabel, label, set_theme_icon
 from skynet.ui.shared.widgets.dialogs import ContextDialog
 
 ATTACHMENT_CARD_WIDTH = 112
@@ -122,8 +122,7 @@ class ComposerFeature:
                 + (" · queued while the response runs" if active else ""))
         header_icon = getattr(surface, "attachment_header_icon", None)
         if header_icon is not None:
-            header_icon.setPixmap(
-                icon_pixmap("attach", 12, theme_color("accent_alt"), 1.4))
+            set_theme_icon(header_icon, "attach", 12, "accent_alt", 1.4)
         for column in range(3):
             surface.attachment_chips_layout.setColumnStretch(column, 0)
         spacing = surface.attachment_chips_layout.spacing()
@@ -144,9 +143,9 @@ class ComposerFeature:
             tile.setFixedSize(18, 18)
             tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
             tile.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            tile.setPixmap(icon_pixmap(
-                attachment_icon_name(file["path"]), 10,
-                theme_color("accent_alt"), 1.5))
+            set_theme_icon(
+                tile, attachment_icon_name(file["path"]), 10,
+                "accent_alt", 1.5)
             name_label = ElidedLabel(
                 Path(file["path"]).name, chip, Qt.TextElideMode.ElideMiddle)
             name_label.setObjectName("attachmentName")

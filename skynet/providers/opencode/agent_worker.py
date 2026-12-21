@@ -131,7 +131,7 @@ class OpenCodeAgentWorker(OpenCodeAgentEventsMixin, QRunnable):
         if message_id:
             self._assistant_message_id = message_id
         key = self._stream_key(kind, data)
-        self._streamed_parts[key] = ''
+        self._streamed_parts[key] = []
         self._ended_parts.discard(key)
         return True
 
@@ -148,7 +148,11 @@ class OpenCodeAgentWorker(OpenCodeAgentEventsMixin, QRunnable):
             return False
         if message_id:
             self._assistant_message_id = message_id
-        self._streamed_parts[key] = self._streamed_parts.get(key, '') + text
+        parts = self._streamed_parts.get(key)
+        if not isinstance(parts, list):
+            parts = []
+            self._streamed_parts[key] = parts
+        parts.append(text)
         if kind == 'text':
             self._emit_content(text)
         else:
@@ -168,11 +172,14 @@ class OpenCodeAgentWorker(OpenCodeAgentEventsMixin, QRunnable):
         if message_id:
             self._assistant_message_id = message_id
         key = self._stream_key(kind, data)
-        previous = self._streamed_parts.get(key, '')
+        if key in self._ended_parts:
+            return False
+        previous_parts = self._streamed_parts.pop(key, None)
+        previous = (''.join(previous_parts)
+                    if isinstance(previous_parts, list) else '')
         text = data.get('text') if isinstance(data, dict) else ''
         if not isinstance(text, str):
             text = ''
-        self._streamed_parts[key] = text
         self._ended_parts.add(key)
         if not text or previous == text:
             return False

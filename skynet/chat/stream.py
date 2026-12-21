@@ -1,6 +1,8 @@
 """Chat stream rendering, context tracking, and execution timelines."""
 
+import math
 import time
+from collections.abc import Mapping
 from contextlib import nullcontext
 
 from PySide6.QtCore import QTimer
@@ -22,6 +24,13 @@ from skynet.settings import (
     MAX_EXECUTION_THINKING_CHARS,
     is_opencode_agent_provider,
 )
+
+# Exponential-kernel estimator used to turn streamed chunk sizes into a
+# smooth aggregate output tokens/second signal for the brain animation.
+# Each chunk contributes tokens/tau * exp(-age/tau); the sum approximates the
+# current token rate without hard window edges and chunk-arrival ripple.
+BRAIN_RATE_TAU = 0.75
+BRAIN_RATE_RETENTION = BRAIN_RATE_TAU * 3.5
 
 
 class ChatStreamMixin:
@@ -188,10 +197,16 @@ class ChatStreamMixin:
 
     def _observed_stream_rate(self, request):
         # A one-second window measures current streaming, including thinking.
-        cutoff = time.monotonic() - 1.0
+        now = time.monotonic()
+        cutoff = now - 1.0
+        retention_cutoff = now - BRAIN_RATE_RETENTION
         samples = request.get('stream_rate_samples', [])
-        samples[:] = [(stamp, size) for stamp, size in samples if stamp > cutoff]
-        return sum(size for _, size in samples) / 4.0
+        samples[:] = [
+            (stamp, size) for stamp, size in samples
+            if stamp > retention_cutoff
+        ]
+        return sum(
+            size for stamp, size in samples if stamp > cutoff) / 4.0
 
     @staticmethod
     def _mark_first_output(request):
@@ -209,7 +224,8 @@ class ChatStreamMixin:
         if not text:
             return
         request.setdefault('stream_rate_samples', []).append((time.monotonic(), len(text)))
-        self._observed_stream_rate(request)
+        # Pruning and brain-rate aggregation are coalesced onto the 100ms
+        # stream_rate_timer instead of running per streamed delta.
         timer = host.stream_rate_timer
         if timer is None:
             timer = QTimer(self.parent)
@@ -228,6 +244,7 @@ class ChatStreamMixin:
             self._observed_stream_rate(request)
             self._refresh_response_activity(request)
             pending = pending or bool(request.get('stream_rate_samples'))
+        self._sync_brain_activity()
         if not pending:
             host.stream_rate_timer.stop()
 
@@ -246,6 +263,61 @@ class ChatStreamMixin:
             return candidate
         return next(
             (rid for rid, item in self.requests.items() if item is request), None)
+
+    def _aggregate_stream_rate(self, requests=None, fallback=None):
+        """Return aggregate output tokens/second for the brain animation.
+
+        Uses an exponential event kernel over recent chunks so irregular
+        network chunk sizes average smoothly instead of stepping at a hard
+        window boundary.
+        """
+        if requests is None:
+            store = getattr(self, "requests", None)
+            candidates = list(store.values()) if hasattr(store, "values") else []
+        else:
+            candidates = list(requests)
+        if fallback is not None and not candidates:
+            candidates = [fallback]
+        now = time.monotonic()
+        cutoff = now - BRAIN_RATE_RETENTION
+        normalizer = max(
+            1e-6, 1.0 - math.exp(-BRAIN_RATE_RETENTION / BRAIN_RATE_TAU))
+        total = 0.0
+        for request in candidates:
+            if not isinstance(request, Mapping):
+                continue
+            samples = request.get("stream_rate_samples")
+            if not samples:
+                continue
+            for stamp, size in samples:
+                if stamp <= cutoff:
+                    continue
+                try:
+                    tokens = max(0, int(size)) / 4.0
+                except (TypeError, ValueError):
+                    continue
+                age = max(0.0, now - stamp)
+                total += (
+                    tokens / BRAIN_RATE_TAU
+                    * math.exp(-age / BRAIN_RATE_TAU)
+                )
+        return total / normalizer
+
+    def _sync_brain_activity(self, request=None):
+        host = getattr(self, "host", None)
+        if host is None:
+            return
+        store = getattr(self, "requests", None)
+        requests = list(store.values()) if hasattr(store, "values") else []
+        rate = self._aggregate_stream_rate(fallback=request)
+        active = bool(requests) or request is not None
+        actions = getattr(self, "actions", None)
+        setter = getattr(actions, "set_brain_activity", None)
+        if callable(setter):
+            try:
+                setter(rate, active=active)
+            except TypeError:
+                setter(rate)
 
     def _refresh_response_activity(self, request, request_id=None):
         host = self.host
@@ -724,13 +796,23 @@ class ChatStreamMixin:
                 step = steps[-1]
                 if step.get("finished") is not None:
                     request.pop('text_visible_at', None)
-                step["text"] = step.get("text", "") + text
+                existing = step.get("text")
+                existing = existing if isinstance(existing, str) else ""
+                if len(existing) < MAX_EXECUTION_THINKING_CHARS:
+                    remaining = MAX_EXECUTION_THINKING_CHARS - len(existing)
+                    step["text"] = existing + text[:remaining]
+                    if len(text) > remaining:
+                        step["truncated"] = True
+                elif text:
+                    step["truncated"] = True
                 step["finished"] = None
             else:
                 self._close_timeline_step(steps)
                 request.pop('text_visible_at', None)
-                step = {"kind": "thinking", "text": text,
+                step = {"kind": "thinking", "text": text[:MAX_EXECUTION_THINKING_CHARS],
                         "started": time.time(), "finished": None}
+                if len(text) > MAX_EXECUTION_THINKING_CHARS:
+                    step["truncated"] = True
                 if request.get('active_step_id'):
                     step['step_id'] = request['active_step_id']
                 steps.append(step)
@@ -808,7 +890,9 @@ class ChatStreamMixin:
             events.append(event)
         else:
             events[previous] = event
+        was_awaiting = bool(request.get("awaiting_approval"))
         request["awaiting_approval"] = any(item.get("state") == "awaiting_approval" for item in events)
+        awaiting_changed = bool(request["awaiting_approval"]) != was_awaiting
         if request["awaiting_approval"]:
             self._turn_event(request_id, ApprovalRequested())
         elif previous_state == "awaiting_approval":
@@ -820,6 +904,10 @@ class ChatStreamMixin:
         # request before rendering. Holding the previous object would make the
         # trace lookup (and the approval prompt) silently miss this event.
         request = self.requests.get(request_id) or request
+        if awaiting_changed:
+            notify = getattr(self, "notify_work_changed", None)
+            if callable(notify):
+                notify()
         self._refresh_response_activity(request, request_id)
         toast = getattr(host, "toast", None)
         if not request["awaiting_approval"]:

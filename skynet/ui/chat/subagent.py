@@ -27,7 +27,11 @@ from skynet.platform.constants import (
     SUBAGENT_RAIL_WIDTH,
 )
 from skynet.ui.shared.theme import color, icon, icon_button
-from skynet.ui.shared.widgets.components import BusySpinner, release_focus_before_removal
+from skynet.ui.shared.widgets.components import (
+    BusySpinner,
+    release_focus_before_removal,
+    set_theme_icon,
+)
 from skynet.ui.shared.widgets.markdown import MarkdownView
 from skynet.ui.shared.widgets.trace_widgets import ExecutionTrace
 
@@ -124,7 +128,7 @@ class SubagentCard(QFrame):
         header = QHBoxLayout()
         header.setSpacing(7)
         self.icon = QLabel()
-        self.icon.setPixmap(icon('agent', color('accent'), 14).pixmap(14, 14))
+        set_theme_icon(self.icon, 'agent', 14, 'accent', 1.0)
         self.icon.setFixedWidth(14)
         header.addWidget(self.icon)
         self.spinner = BusySpinner(self)

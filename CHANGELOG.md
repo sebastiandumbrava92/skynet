@@ -7,6 +7,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Keep computer awake while agents are running** is now enabled by
+  default under **Settings → General → Window behavior**. While an agent has
+  runnable work—active turns, background subagents, or compaction—Skynet holds
+  an OS sleep inhibitor (systemd-logind on Linux, `caffeinate` on macOS, and a
+  Windows execution-state request where supported) so closing the laptop lid
+  no longer suspends local work. Turns waiting only for tool approval or form
+  answers release the lock, the status bar and tray tooltip show when the lock
+  is held, and quitting or closing releases it immediately. The setting can be
+  disabled, and the UI notes that the screen may still lock or turn off and
+  battery drain increases.
+- The sidebar **Skynet** brain mark now runs a token-rate-driven **Pulse
+  Chorus** animation. The chat layer aggregates output tokens per second from
+  every live conversation and feeds one rate to the mark. Nine hubs placed on
+  the brain's actual fold pixels fire in rotating chords; each firing launches
+  a neural activation cascade that travels along the fold network's branches
+  and cross-links with a moving excitation band and softly decaying afterglow,
+  clipped to real glyph pixels so transparent fold gaps stay clear, with small
+  junction flashes and a crisp four-point star at its centre. Thinking gaps and
+  tool pauses keep a slow single-hub heartbeat, while token flow raises the
+  tempo and chord size from one hub up to four overlapping hubs. The glyph
+  keeps its natural ambient accent without dimming or changing color on light
+  or dark palettes; cascades, stars, glints, and rings use the theme's paired
+  external `accent_text` contrast ink instead. Activity uses multi-timescale
+  averaging: a 0.45s fast EMA follows bursts, a 1.8s medium EMA averages
+  chunk cadence, and a 1.4s/10s adaptive reference tracks recent pace;
+  adaptive load is blended with an absolute saturation curve, while streamed
+  chunk sizes are averaged through an exponential kernel. Slow and fast models
+  both span the scale, peak burst and dense-stream activation intensity reaches
+  2.5 times the original ceiling, and inactive token-rate events decay more
+  slowly than they ramp up so pauses settle back to the active baseline
+  gradually. The large **New chat** mark shares the same Pulse Chorus
+  animation. Finishing the last active turn queues cascades from every hub
+  plus a centre cascade, with an expanding ring, radial sparks, and a
+  silhouette echo; failures keep a brief flicker with glyph shake and glitch
+  slices. Clicking activates a springy pulse with a cascade and star at the
+  pointer, and tooltip and accessibility text report Idle, Active, Done, or
+  Error. A dynamic radial fisheye warp driven by smoothed token-rate
+  acceleration (tokens/second²) adds barrel distortion while speeding up and
+  pincushion distortion while slowing down, easing back to neutral at constant
+  speed or rest; the warp is centered on the viewport, clamped and overscaled
+  during contraction so no blank edges appear, and applies to both the sidebar
+  and New chat marks. The 24px sidebar mark uses a pixel-aware gain so the
+  warp remains visible at icon scale.
+  The sidebar logo and the large **New chat** mark keep the theme accent for
+  the glyph itself, while animated waves, stars, glints, and rings use the
+  paired `accent_text` ink for contrast on every palette. Effects stay within the mark
+  bounds, and motion follows **Settings → Animations** (including reduced
+  subtle transients and static fallback when motion is off).
+
+### Changed
+
+- The logo is now permanently the **brain**; the old change-brand-icon picker
+  and alternate mark set were removed. Existing profiles with a saved
+  `brand_icon` preference load as the brain mark.
+- **Recent Chats** now uses a dedicated chat-bubble-with-clock glyph, and
+  **History** uses an archive glyph, so neither is confused with status clocks,
+  reload controls, or truncated-file indicators.
+
 ## [1.0.0] - 2026-12-17
 
 ### Added

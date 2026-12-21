@@ -28,7 +28,9 @@ from skynet.settings import (
 from skynet.ui.settings.controls import FeatureToggleRow
 from skynet.ui.shared.audio_capture import MicrophoneTester, list_input_devices
 from skynet.ui.shared.theme import icon
-from skynet.ui.shared.widgets.components import label, scrollable, section_layout
+from skynet.ui.shared.widgets.components import (
+    label, scrollable, section_layout, theme_icon_label,
+)
 from skynet.ui.shared.widgets.confirm_dialog import confirm_action
 from skynet.ui.shared.widgets.selectors import Dropdown, compact_dropdown
 from skynet.ui.shared.widgets.signal_bars import SignalBars
@@ -274,9 +276,10 @@ class SpeechSettingsPageMixin:
         download_layout.setSpacing(8)
         download_header = QHBoxLayout()
         download_header.setSpacing(8)
-        self.speech_download_icon = QLabel()
+        self.speech_download_icon = theme_icon_label(
+            "download", 15, "text_muted", 1.0)
         self.speech_download_icon.setObjectName("speechDownloadIcon")
-        self.speech_download_icon.setPixmap(icon("download", None, 15).pixmap(15, 15))
+        self.speech_download_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.speech_download_icon.setFixedSize(16, 16)
         download_header.addWidget(self.speech_download_icon)
         self.speech_download_title = QLabel("")

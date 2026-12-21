@@ -156,6 +156,116 @@ def _escape_inline_tags(line):
     return ''.join(out)
 
 
+_STRONG_EMPHASIS = re.compile(r"\*\*([ \t]*)([^\n]*?)([ \t]*)\*\*")
+
+
+def _is_escaped_text(text, index):
+    backslashes = 0
+    cursor = index - 1
+    while cursor >= 0 and text[cursor] == "\\":
+        backslashes += 1
+        cursor -= 1
+    return backslashes % 2 == 1
+
+
+def _normalize_strong_segment(segment):
+    if "**" not in segment:
+        return segment
+    out = []
+    previous = 0
+    for match in _STRONG_EMPHASIS.finditer(segment):
+        if (_is_escaped_text(segment, match.start())
+                or _is_escaped_text(segment, match.end() - 2)):
+            continue
+        leading, content, trailing = match.groups()
+        content = content.strip(" \t")
+        if not content or (not leading and not trailing):
+            continue
+        out.append(segment[previous:match.start()])
+        out.append(f"**{content}**")
+        previous = match.end()
+    if not out:
+        return segment
+    out.append(segment[previous:])
+    return "".join(out)
+
+
+def _normalize_emphasis_line(line):
+    if "**" not in line:
+        return line
+    out = []
+    start = 0
+    index = 0
+    length = len(line)
+    while index < length:
+        character = line[index]
+        if character == '\\' and index + 1 < length:
+            index += 2
+            continue
+        if character == '`':
+            out.append(_normalize_strong_segment(line[start:index]))
+            end = skip_inline_code(line, index)
+            out.append(line[index:end])
+            start = end
+            index = end
+            continue
+        index += 1
+    out.append(_normalize_strong_segment(line[start:]))
+    return ''.join(out)
+
+
+def normalize_strong_emphasis(text):
+    """Trim padding spaces inside ``** strong **`` markers on prose lines.
+
+    Model output often leaves a space before a closing ``**``. CommonMark
+    treats that as literal text rather than emphasis, so the response shows
+    raw asterisks instead of bold. Inline code, fenced blocks, indented code,
+    and escaped markers are left untouched.
+    """
+    if "**" not in text:
+        return text
+    out = []
+    index = 0
+    length = len(text)
+    indented_code = False
+    blank_before = True
+    last_prose = ''
+    while index < length:
+        if index == 0 or text[index - 1] == '\n':
+            fence_end = skip_fenced_block(text, index)
+            if fence_end is not None:
+                out.append(text[index:fence_end])
+                index = fence_end
+                indented_code = False
+                blank_before = False
+                last_prose = ''
+                continue
+        newline = text.find('\n', index)
+        end = length if newline < 0 else newline + 1
+        body = text[index:end].rstrip('\r\n')
+        if not body.strip():
+            out.append(text[index:end])
+            blank_before = True
+            index = end
+            continue
+        starts_indented = body.startswith(('    ', '\t'))
+        if starts_indented and (
+                indented_code
+                or (blank_before and not _opens_container(last_prose))):
+            indented_code = True
+            out.append(text[index:end])
+            blank_before = False
+            index = end
+            continue
+        indented_code = False
+        blank_before = False
+        last_prose = body
+        out.append(_normalize_emphasis_line(body))
+        out.append(text[index + len(body):end])
+        index = end
+    return ''.join(out)
+
+
 def escape_raw_html(text):
     """Make tag-like tokens literal so Qt renders them instead of eating them.
 
@@ -699,7 +809,8 @@ class MarkdownView(QTextBrowser):
         selection = (cursor.anchor(), cursor.position()) if cursor.hasSelection() else None
         self._markdown_source = text
         self._height_dirty = True
-        self.setMarkdown(escape_raw_html(self._render_math_source(text)))
+        rendered = self._render_math_source(text)
+        self.setMarkdown(escape_raw_html(normalize_strong_emphasis(rendered)))
         if self._math_images:
             self._format_math_images()
         self._math_layout_width = (

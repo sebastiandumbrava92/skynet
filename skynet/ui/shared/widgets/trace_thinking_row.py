@@ -27,6 +27,10 @@ from skynet.ui.shared.widgets.trace_row_base import (
     _ReasoningEditor,
 )
 
+# Whole-document glyph geometry grows with the reasoning text. Above this many
+# characters, skip the full-document cell list and animate only the delta.
+_MOTION_CELL_LIMIT = 8_000
+
 
 class ThinkingStep(PinnedRowMixin, QFrame):
     """One collapsible reasoning segment with its elapsed time."""
@@ -155,11 +159,13 @@ class ThinkingStep(PinnedRowMixin, QFrame):
             end = self._body.document().characterCount() - 1
             region = self._body.append_region(region_start, end)
             if region is not None:
+                all_cells = (self._body.append_cells(0, end)
+                             if end <= _MOTION_CELL_LIMIT else None)
                 self.motion.append(
                     self._body.viewport(), f"thinking:{self.motion_key}",
                     region=region,
                     cells=self._body.append_cells(region_start, end),
-                    all_cells=self._body.append_cells(0, end))
+                    all_cells=all_cells)
 
     def _release_motion(self):
         if self.motion is not None:

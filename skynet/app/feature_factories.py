@@ -146,6 +146,7 @@ def init_chat_features(window):
         form_requested=lambda *args: window.product_feature.on_form_requested(*args),
         form_updated=lambda *args: window.product_feature.on_form_updated(*args),
         request_phase=lambda *args: window.product_feature.on_request_phase(*args),
+        work_changed=window.notify_work_changed,
         estimate_context=window.workspace_feature.estimate_chat_context,
         inspector_changed=lambda: window.product_feature.inspector_activity_changed(),
         inbox_submission_workers=window._inbox_submission_workers,
@@ -190,6 +191,7 @@ def init_product_feature(window):
         refresh_history=lambda: window.product_feature.render_chat_list(),
         show_status=lambda text, timeout=0: window.statusBar().showMessage(text, timeout),
         show_toast=lambda *args, **kwargs: window.shell_feature.show_toast(*args, **kwargs),
+        work_changed=window.notify_work_changed,
     )
 
 

@@ -266,17 +266,62 @@ if [[ -n "$EXTRAS" ]]; then
     TARGET="$ROOT[$EXTRAS]"
 fi
 
-PIP_ARGS=(-m pip install --upgrade)
+PIP_BASE_ARGS=(-m pip install --upgrade)
 if [[ "$USER_INSTALL" -eq 1 ]]; then
-    PIP_ARGS+=(--user)
+    PIP_BASE_ARGS+=(--user)
 fi
 if [[ "$BREAK_SYSTEM" -eq 1 ]]; then
-    PIP_ARGS+=(--break-system-packages)
+    PIP_BASE_ARGS+=(--break-system-packages)
 fi
 if [[ "$EDITABLE" -eq 1 ]]; then
-    PIP_ARGS+=(-e)
+    PIP_BASE_ARGS+=(-e)
 fi
-PIP_ARGS+=("$TARGET")
+
+# pip's default build isolation creates an empty environment and downloads the
+# build requirements from the package index, even when a compatible setuptools
+# is already installed. That makes a local install fail without a network
+# connection. Build in place when the declared build requirements are already
+# satisfied instead.
+if "$INTERPRETER" - "$ROOT/pyproject.toml" <<'PY'
+import re
+import sys
+import tomllib
+from importlib.metadata import version
+
+try:
+    with open(sys.argv[1], "rb") as handle:
+        requires = tomllib.load(handle)["build-system"]["requires"]
+except Exception:
+    raise SystemExit(1)
+
+if not requires:
+    raise SystemExit(1)
+
+def version_tuple(raw):
+    parts = tuple(int(part) for part in re.findall(r"\d+", raw)[:3])
+    return parts + (0,) * (3 - len(parts))
+
+for requirement in requires:
+    match = re.fullmatch(
+        r"setuptools(?:\[[^\]]*\])?\s*>=\s*([0-9]+(?:\.[0-9]+)*)",
+        requirement.strip(),
+        re.IGNORECASE,
+    )
+    if not match:
+        raise SystemExit(1)
+    try:
+        installed = version("setuptools")
+        import setuptools  # noqa: F401
+    except Exception:
+        raise SystemExit(1) from None
+    if version_tuple(installed) < version_tuple(match.group(1)):
+        raise SystemExit(1)
+
+raise SystemExit(0)
+PY
+then
+    PIP_BASE_ARGS+=(--no-build-isolation)
+fi
 
 printf 'Installing Skynet from %s\n' "$ROOT"
 printf '  Python: %s (%s)\n' "$("$INTERPRETER" --version 2>&1)" "$INTERPRETER"
@@ -292,7 +337,7 @@ if [[ -n "$EXTRAS" ]]; then
 fi
 printf '\n'
 
-if ! "$INTERPRETER" "${PIP_ARGS[@]}"; then
+report_install_failure() {
     printf '\ninstall.sh: pip install failed.\n' >&2
     if [[ "$IN_ENV" -eq 0 && "$BREAK_SYSTEM" -eq 0 ]]; then
         printf 'If pip reports an externally managed environment, re-run with --break-system-packages.\n' >&2
@@ -301,6 +346,21 @@ if ! "$INTERPRETER" "${PIP_ARGS[@]}"; then
         printf 'If local Whisper support could not be installed on this platform, retry with --no-speech.\n' >&2
     fi
     exit 1
+}
+
+if ! "$INTERPRETER" "${PIP_BASE_ARGS[@]}" "$TARGET"; then
+    if [[ -z "$EXTRAS" ]]; then
+        report_install_failure
+    fi
+    # Optional extras need the network when their packages are not already
+    # installed. Keep the core installation working offline rather than failing
+    # the whole install because an optional extra is unavailable.
+    printf '\ninstall.sh: retrying without optional extras (%s).\n' "$EXTRAS" >&2
+    if ! "$INTERPRETER" "${PIP_BASE_ARGS[@]}" "$ROOT"; then
+        report_install_failure
+    fi
+    printf 'Warning: optional extras (%s) were skipped.\n' "$EXTRAS" >&2
+    EXTRAS=""
 fi
 
 if [[ "$INSTALL_SPEECH" -eq 1 ]]; then

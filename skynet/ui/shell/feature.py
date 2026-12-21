@@ -1,7 +1,7 @@
 """Extracted page and feature behavior for Skynet: ShellMixin."""
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -20,21 +20,25 @@ from PySide6.QtWidgets import (
 from skynet.settings import is_opencode_agent_provider
 from skynet.ui.ports.host_adapters import HostPageActions
 from skynet.ui.settings.navigation import SETTINGS_TAB_ENTRIES
+from skynet.ui.shared.theme import color as theme_color
 from skynet.ui.shared.theme import (
-    brand_icon_pixmap,
     icon,
     icon_button,
-    icon_pixmap,
     presentation_style_spec,
+    state_icon,
     theme_label,
     theme_name,
     theme_palette,
 )
-from skynet.ui.shared.theme import color as theme_color
 from skynet.ui.shared.widgets.activity import ActivityPopup, place_popup
-from skynet.ui.shared.widgets.components import label, refresh_theme_icons
+from skynet.ui.shared.widgets.brain_mark import BrainMark
+from skynet.ui.shared.widgets.components import (
+    label,
+    refresh_theme_icons,
+    set_theme_icon,
+    theme_icon_label,
+)
 from skynet.ui.shared.widgets.conversation_list import ConversationPage
-from skynet.ui.shared.widgets.icon_picker import BrandMark
 from skynet.ui.shared.widgets.model_picker import ModelPicker
 from skynet.ui.shared.widgets.recents import RecentChatsPanel
 from skynet.ui.shared.widgets.selectors import ProjectHistoryActions
@@ -102,14 +106,21 @@ class ShellFeature(ShellChromeMixin):
         self._refresh_shell_icons(host)
         self._refresh_chat_theme(host)
         self._refresh_settings_tabs(host)
+        refresh_settings = getattr(host.settings_feature, "refresh_theme", None)
+        if callable(refresh_settings):
+            refresh_settings()
         refresh_theme_icons(host)
+        motion = getattr(host, "motion", None)
+        refresh_motion = getattr(motion, "refresh_theme", None)
+        if callable(refresh_motion):
+            refresh_motion()
         self._refresh_lists_and_pages(host)
         controller = getattr(host, "mirror_controller", None)
         if controller is not None:
             controller.apply_theme()
 
     def _refresh_shell_icons(self, host):
-        self._refresh_brand_icon()
+        self._refresh_brain_icon()
         if hasattr(host, "sidebar_new_chat_button"):
             self.sidebar_new_chat_button.setIcon(icon("message", theme_color("accent_text"), 15))
         if hasattr(host, "sidebar_status_action"):
@@ -120,20 +131,16 @@ class ShellFeature(ShellChromeMixin):
             button = self.nav_buttons.get(name)
             if button is None:
                 continue
-            nav_icon = QIcon()
-            nav_icon.addPixmap(icon_pixmap(icon_name, 18, theme_color("text_muted")),
-                               QIcon.Mode.Normal, QIcon.State.Off)
-            nav_icon.addPixmap(icon_pixmap(icon_name, 18, theme_color("accent")),
-                               QIcon.Mode.Normal, QIcon.State.On)
-            button.setIcon(nav_icon)
+            button.setIcon(state_icon(
+                icon_name, 18, theme_color("text_muted"), theme_color("accent")))
         if hasattr(host, "page_icon"):
             icons = {"Dashboard": "home", "Prompts": "notes",
                      "History": "history", "Agent": "agent",
                      "Settings": "settings", "Chat": "chat"}
             name = self.current_page
-            self.page_icon.setPixmap(icon_pixmap(
-                icons.get(name, "home"), 18,
-                theme_color("accent" if name == "Chat" else "text_faint"), 1.5))
+            set_theme_icon(
+                self.page_icon, icons.get(name, "home"), 18,
+                "accent" if name == "Chat" else "text_faint", 1.5)
         if hasattr(host, "sidebar_toggle"):
             self.sidebar_toggle.setIcon(icon("panel-left", theme_color("text_muted"), 17))
         if hasattr(host, "activity_button"):
@@ -165,16 +172,23 @@ class ShellFeature(ShellChromeMixin):
         if hasattr(host, "delete_chat_button"):
             host.history_feature.delete_chat_button.setIcon(icon("trash", theme_color("danger"), 14))
         for key, button in getattr(host.history_feature, "history_filter_buttons", {}).items():
-            icon_name = {"all": "layers", "recent": "history", "favorites": "star",
+            icon_name = {"all": "layers", "recent": "recents", "favorites": "star",
                          "running": "clock"}.get(key, "layers")
             button.setIcon(icon(icon_name, theme_color("text_faint"), 13))
         panel = getattr(self, "sidebar_recent_panel", None)
         if panel is not None:
-            panel.empty_icon.setPixmap(icon_pixmap("clock", 16, theme_color("text_faint")))
+            set_theme_icon(panel.empty_icon, "recents", 16, "text_faint", 1.0)
             panel.refresh_scale()
+            for index in range(panel.list.count()):
+                row = panel.list.itemWidget(panel.list.item(index))
+                if row is None:
+                    continue
+                row.update()
+                for child in row.findChildren(QWidget):
+                    child.update()
             panel.list.viewport().update()
         if hasattr(self, "sidebar_recents_rail"):
-            self.sidebar_recents_rail.setIcon(icon("clock", theme_color("text_muted"), 17))
+            self.sidebar_recents_rail.setIcon(icon("recents", theme_color("text_muted"), 17))
         if hasattr(host.chat_page_feature, "inspect_button"):
             host.chat_page_feature.inspect_button.setIcon(icon("layers", theme_color("text"), 16))
         inspector = getattr(host.product_feature, "inspector", None)
@@ -203,6 +217,10 @@ class ShellFeature(ShellChromeMixin):
         refresh_queue_theme = getattr(queue_panel, "refresh_theme", None)
         if callable(refresh_queue_theme):
             refresh_queue_theme()
+        empty_mark = getattr(host.chat_page_feature, "empty_chat_mark", None)
+        refresh_empty_mark = getattr(empty_mark, "refresh_theme", None)
+        if callable(refresh_empty_mark):
+            refresh_empty_mark()
 
     def _refresh_settings_tabs(self, host):
         for tabs, entries in ((getattr(host.settings_feature, "settings_tabs", None),
@@ -220,12 +238,8 @@ class ShellFeature(ShellChromeMixin):
             for button, (_title, icon_name) in zip(
                     getattr(shell, "nav_buttons", []),
                     getattr(shell, "nav_entries", []), strict=False):
-                rail_icon = QIcon()
-                rail_icon.addPixmap(icon_pixmap(icon_name, 17, theme_color("text_muted")),
-                                    QIcon.Mode.Normal, QIcon.State.Off)
-                rail_icon.addPixmap(icon_pixmap(icon_name, 17, theme_color("accent")),
-                                    QIcon.Mode.Normal, QIcon.State.On)
-                button.setIcon(rail_icon)
+                button.setIcon(state_icon(
+                    icon_name, 17, theme_color("text_muted"), theme_color("accent")))
 
     def _refresh_lists_and_pages(self, host):
         # Custom-painted lists read theme colors during paint, so a viewport
@@ -328,16 +342,14 @@ class ShellFeature(ShellChromeMixin):
         host = self.host
         brand_row = QHBoxLayout()
         brand_row.setSpacing(9)
-        self.brand_mark = BrandMark()
-        self.brand_mark.setObjectName("brandMark")
-        self.brand_mark.setFixedSize(36, 36)
-        self.brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.brand_mark.setAccessibleName("Change brand icon")
-        self.brand_mark.setPixmap(brand_icon_pixmap(
-            self._brand_icon_name(), 24, theme_color("accent"), 1.5))
-        self.brand_mark.clicked.connect(self._open_icon_picker)
-        self._refresh_brand_icon()
-        brand_row.addWidget(self.brand_mark)
+        self.brain_mark = BrainMark(
+            motion=getattr(host, "motion", None),
+            settings=getattr(host, "settings", None),
+            settings_service=getattr(host, "settings_service", None),
+        )
+        self.brain_mark.setFixedSize(36, 36)
+        brand_row.addWidget(self.brain_mark)
+        self._refresh_brain_icon()
         self.brand_copy_widget = QWidget()
         brand_copy = QVBoxLayout(self.brand_copy_widget)
         brand_copy.setContentsMargins(0, 0, 0, 0)
@@ -373,12 +385,8 @@ class ShellFeature(ShellChromeMixin):
             # Leave room for descenders ("g", "p", "y") instead of letting the
             # layout squeeze the text against the button's bottom edge.
             button.setMinimumHeight(40)
-            nav_icon = QIcon()
-            nav_icon.addPixmap(icon_pixmap(icon_name, 18, theme_color("text_muted")),
-                               QIcon.Mode.Normal, QIcon.State.Off)
-            nav_icon.addPixmap(icon_pixmap(icon_name, 18, theme_color("accent")),
-                               QIcon.Mode.Normal, QIcon.State.On)
-            button.setIcon(nav_icon)
+            button.setIcon(state_icon(
+                icon_name, 18, theme_color("text_muted"), theme_color("accent")))
             button.setIconSize(QSize(18, 18))
             self.nav_group.addButton(button)
             self.nav_buttons[name] = button
@@ -404,7 +412,7 @@ class ShellFeature(ShellChromeMixin):
         side.addStretch(1)
         side.addSpacing(12)
         self.sidebar_recents_rail = icon_button(
-            "clock", "Recent chats", theme_color("text_muted"), 17)
+            "recents", "Recent chats", theme_color("text_muted"), 17)
         self.sidebar_recents_rail.setFixedHeight(37)
         self.sidebar_recents_rail.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sidebar_recents_rail.clicked.connect(self._show_recents_popup)
@@ -424,10 +432,9 @@ class ShellFeature(ShellChromeMixin):
                                           theme_color("text_muted"), 17)
         self.sidebar_toggle.clicked.connect(self._toggle_sidebar)
         top.addWidget(self.sidebar_toggle)
-        self.page_icon = QLabel()
+        self.page_icon = theme_icon_label("home", 20, "text_muted", 1.5)
         self.page_icon.setFixedSize(22, 22)
         self.page_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.page_icon.setPixmap(icon_pixmap("home", 20, theme_color("text_muted"), 1.5))
         self.page_icon.hide()
         self.page_title = label("Agent", "pageTitle")
         self.page_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -655,9 +662,16 @@ class ShellFeature(ShellChromeMixin):
             sidebar_layout.setContentsMargins(
                 side_margin, spec.shell.sidebar_margins[1],
                 side_margin, spec.shell.sidebar_margins[3])
-        brand_mark = getattr(self, "brand_mark", None)
-        if brand_mark is not None:
-            brand_mark.setFixedWidth(42 if collapsed else 36)
+        brain_mark = getattr(self, "brain_mark", None)
+        if brain_mark is not None:
+            # Keep the mark centered inside the collapsed rail: a fixed 42px
+            # width overflows Layered's 12px collapsed margins (64 - 24 = 40),
+            # pushing the logo off-center.
+            mark_width = (
+                min(42, max(1, target - 2 * side_margin))
+                if collapsed else 36
+            )
+            brain_mark.setFixedWidth(mark_width)
         self.sidebar_new_chat_button.setText("" if collapsed else "New chat")
         self.sidebar_new_chat_button.setToolTip("New chat")
         self.sidebar_new_chat_button.setAccessibleName("New chat")
@@ -816,8 +830,9 @@ class ShellFeature(ShellChromeMixin):
         page_icons = {"Dashboard": "home", "Prompts": "notes",
                       "History": "history", "Agent": "agent",
                       "Settings": "settings", "Chat": "chat"}
-        self.page_icon.setPixmap(icon_pixmap(page_icons.get(name, "home"), 18,
-                                             theme_color("accent" if name == "Chat" else "text_faint"), 1.5))
+        set_theme_icon(
+            self.page_icon, page_icons.get(name, "home"), 18,
+            "accent" if name == "Chat" else "text_faint", 1.5)
         self.stack.setCurrentIndex(self.page_index[name])
         page = self.pages[name]
         if changing_page and isinstance(page, ConversationPage):

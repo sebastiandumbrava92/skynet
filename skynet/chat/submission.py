@@ -297,6 +297,7 @@ class ChatSubmissionMixin:
                 request_record["context_seed_tokens"] = seeded
                 request_record["metrics"] = {"context_tokens": seeded}
         self.requests[request_id] = request_record
+        self.notify_work_changed()
         if is_opencode_agent_provider(profile):
             self._on_request_context(request_id, {
                 'source': 'server_managed', 'request_id': request_id,

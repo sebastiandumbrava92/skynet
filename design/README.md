@@ -5,24 +5,24 @@ uses inline SVG geometry from `skynet/ui/shared/theme`.
 
 ```text
 design/
-  brand/            final brand marks, previews, and exported SVGs
+  brand/            final brain mark, previews, and exported SVG
   explorations/     early concepts and send-button studies
   icons/            source artwork for future feature icons
   render_preview.py regenerates brand/ from the runtime geometry
 ```
 
-## Brand marks
+## Brand mark
 
-- `brain.svg` — primary logo and default brand icon.
-- `neuron.svg`, `chip.svg`, `robot.svg`, `helix.svg`, `atom.svg`,
-  `terminal.svg`, `shield.svg`, `database.svg`, `container.svg`,
-  `network.svg`, `browser.svg`, `layers.svg`, `chart.svg`, `pyramid.svg`, and
-  `benzene.svg` — the rest of the 4 x 4 picker set, in grid order.
-- `skull.svg`, `tree.svg`, `cog.svg`, `aperture.svg`, `pulse.svg`,
-  `drone.svg`, `vortex.svg`, `infinity.svg`, `exponential.svg`, and `cube.svg`
-  — retained brand ids that saved profiles may still reference even though the
-  picker no longer shows them.
-- `preview-dark.png` and `preview-light.png` are contact sheets for review.
+- `brain.svg` — the fixed Skynet logo used for the animated sidebar mark,
+  window icon, tray icon, brand orb, and About/command-palette surfaces.
+- `preview-dark.png` and `preview-light.png` are size contact sheets for review.
+
+The sidebar mark is rendered by `skynet/ui/shared/widgets/brain_mark.py`, which
+adds a theme-aware, token-rate-driven **Pulse Chorus** — nine hubs on actual
+fold pixels firing rotating chords of branching neural cascades that travel
+along the fold network with four-point stars, a completion flourish, and error
+glitch slices — without changing the primary silhouette. The former alternate mark picker has been retired; saved profiles
+are normalized to the brain mark.
 
 ## Graph view icon
 
@@ -37,9 +37,6 @@ Nothing references it yet; see the folder README before wiring it in.
 QT_QPA_PLATFORM=offscreen python design/render_preview.py
 ```
 
-The renderer reads `skynet.platform.brand` and `skynet.ui.shared.theme`, then
-rewrites every SVG and preview in `design/brand/`. Update the Python geometry
+The renderer reads the runtime geometry and theme helpers, then rewrites
+`design/brand/brain.svg` and the preview sheets. Update the Python geometry
 first—do not hand-edit the exports.
-
-See [docs/branding.md](../docs/branding.md) for the full mark list and the steps
-for adding a new mark.

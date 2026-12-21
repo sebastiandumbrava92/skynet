@@ -26,14 +26,14 @@ from skynet.platform.files import (
     MAX_CONTEXT_FILES,
     context_snapshot,
 )
-from skynet.ui.shared.theme import color, icon, icon_pixmap
+from skynet.ui.shared.theme import color, icon
 from skynet.ui.shared.widgets.attachments import (
     attachment_icon_name,
     attachment_kind,
     attachment_size,
     format_size,
 )
-from skynet.ui.shared.widgets.components import label
+from skynet.ui.shared.widgets.components import label, theme_icon_label
 from skynet.ui.shared.window_chrome import install_window_chrome
 
 
@@ -51,11 +51,10 @@ class ContextDialog(QDialog):
         install_window_chrome(self)
         heading = QHBoxLayout()
         heading.setSpacing(11)
-        mark = QLabel()
+        mark = theme_icon_label("attach", 21, "accent", 1.5)
         mark.setObjectName("statIcon")
         mark.setFixedSize(42, 42)
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setPixmap(icon_pixmap("attach", 21, color("accent"), 1.5))
         heading.addWidget(mark)
         heading_copy = QVBoxLayout()
         heading_copy.setSpacing(1)

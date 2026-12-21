@@ -19,6 +19,10 @@ class ChatGenerationMixin:
     def _set_generation_active(self, active=None):
         host = self.host
         _request_id, request = self.request_for_chat(host.active_chat_id)
+        if active is not False:
+            sync_brain = getattr(self, "_sync_brain_activity", None)
+            if callable(sync_brain):
+                sync_brain()
         view = build_generation_view(
             request,
             chat=self.active_chat(),
@@ -186,6 +190,7 @@ class ChatGenerationMixin:
             "connection_id": profile["id"], "connection_name": profile["name"], "model": model,
             "provider": profile.get("provider", ""),
         }
+        self.notify_work_changed()
         record_activity = host.dashboard_feature.record_activity
         if callable(record_activity):
             record_activity("started", "Compacting conversation", chat["id"], model)
@@ -241,6 +246,7 @@ class ChatGenerationMixin:
             "error": "",
         }
         self.workers[request_id] = worker
+        self.notify_work_changed()
         page = getattr(host, "chat_page_feature", None)
         if page is not None and chat.get("id") == getattr(host, "active_chat_id", None):
             page.compact_button.setEnabled(False)
@@ -293,6 +299,7 @@ class ChatGenerationMixin:
             page.compact_status.hide()
         self._set_generation_active()
         self.render_dashboard()
+        self.notify_work_changed()
 
     def _on_opencode_compaction_finished(self, request_id):
         self._finish_opencode_compaction(request_id)

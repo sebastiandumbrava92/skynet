@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from skynet.ui.shared.widgets.markdown import MarkdownView, escape_raw_html
+from skynet.ui.shared.widgets.markdown import (
+    MarkdownView,
+    escape_raw_html,
+    normalize_strong_emphasis,
+)
+from skynet.ui.shared.widgets.math_render import MATH_SCHEME
 
 
 def test_escapes_bare_placeholder_tags():
@@ -58,3 +63,32 @@ def test_markdown_view_keeps_prose_after_placeholder(qtbot):
     assert '"Verifies · <shell>"' in plain
     assert '"Verified by · <edit>"' in plain
     assert plain.rstrip().endswith("again presenting the edit as the verifier.")
+
+
+def test_trims_spaces_inside_strong_emphasis():
+    assert normalize_strong_emphasis("** text **") == "**text**"
+    assert normalize_strong_emphasis("** text**") == "**text**"
+    assert normalize_strong_emphasis("**text **") == "**text**"
+    assert normalize_strong_emphasis("before ** text ** after") == (
+        "before **text** after")
+
+
+def test_emphasis_normalization_skips_code_and_escapes():
+    text = "`** text **`\n\n```\n** text **\n```\n\n    ** text **\n\n\\** text **"
+    assert normalize_strong_emphasis(text) == text
+
+
+def test_markdown_view_renders_bold_after_display_math(qtbot):
+    view = MarkdownView()
+    qtbot.addWidget(view)
+    view.resize(600, 300)
+    view.show()
+
+    view.set_markdown(
+        "$$\\xrightarrow{\\text{step}} \\text{end}$$\n\n"
+        "** text **")
+    html = view.document().toHtml()
+
+    assert MATH_SCHEME in html
+    assert "**" not in view.document().toPlainText()
+    assert "font-weight:600" in html or "font-weight:700" in html

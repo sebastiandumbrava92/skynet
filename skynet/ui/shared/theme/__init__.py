@@ -12,7 +12,7 @@ from skynet.ui.shared.focus import enforce_focus_policy
 # ---------------------------------------------------------------------------
 # Design tokens and application theme
 # ---------------------------------------------------------------------------
-from .brand_marks import BRAND_MARK_PATHS as _BRAND_MARK_PATHS
+from .brain_icon import BRAIN as _BRAIN
 from .data import (
     MONO_FONT as MONO_FONT,
 )
@@ -159,8 +159,57 @@ def themes_for_category(category):
     return appearance.themes_for_category(category)
 
 
+class _ThemeColor(str):
+    """Palette color string that remembers the design-token role it came from.
+
+    Icon builders need the concrete hex value to render a pixmap, but theme
+    refreshes also need to know which token should replace it after a palette
+    change. Keeping the role on the string lets existing ``color("token")``
+    call sites participate in that refresh automatically.
+    """
+
+    __slots__ = ("role",)
+
+    def __new__(cls, value, role=None):
+        instance = super().__new__(cls, value)
+        instance.role = role
+        return instance
+
+
+_THEME_TOKEN_KEYS = frozenset(
+    key for palette in THEMES.values() for key in palette
+)
+
+
+def resolve_tint(tint, default="text_muted"):
+    """Return ``(css_color, token_role)`` for a token name or explicit colour.
+
+    Theme tokens resolve against the active palette so switching themes can
+    update them later; explicit colours remain literal and role-free. Accepting
+    both forms here keeps ``icon()``, ``icon_pixmap()``, and themed labels
+    consistent when callers pass ``color("accent")``, ``"accent"``, or a hex
+    value.
+    """
+    if tint is None or tint == "":
+        tint = default
+    role = getattr(tint, "role", None)
+    if role:
+        if role in _THEME_TOKEN_KEYS:
+            return str(color(role)), role
+        return str(tint), None
+    if isinstance(tint, str):
+        if tint in _THEME_TOKEN_KEYS:
+            return str(color(tint)), tint
+        return tint, None
+    if isinstance(tint, QColor):
+        return tint.name(QColor.NameFormat.HexRgb), None
+    return str(tint), None
+
+
 def color(key):
-    return THEMES[_current_theme].get(key, THEMES[appearance.DEFAULT_THEME].get(key, '#000000'))
+    value = THEMES[_current_theme].get(
+        key, THEMES[appearance.DEFAULT_THEME].get(key, '#000000'))
+    return _ThemeColor(value, key)
 
 
 def theme_colors(name=None):
@@ -294,14 +343,14 @@ QWidget#historyPage QLineEdit#historySearch, QWidget#historyPage QLineEdit#histo
 """
     sheet = re.sub(r'font-size: ([0-9.]+)px',
                    lambda match: f'font-size: {float(match[1]) * scale:g}px', sheet)
-    if has_app:
-        _STYLESHEET_CACHE[cache_key] = sheet
     extra = presentation_stylesheet(
         _presentation_style,
         {"mono_font": mono_font_family(), **theme_colors(selected_theme)},
     )
     if extra:
         sheet += extra
+    if has_app:
+        _STYLESHEET_CACHE[cache_key] = sheet
     return sheet
 
 
@@ -398,7 +447,17 @@ class SkynetStyle(QProxyStyle):
 
 _ICON_PATHS = {
     'home': '<path d="M3 10.7 12 3l9 7.7"/><path d="M5.5 9.2V21h13V9.2"/>',
-    'history': '<path d="M3 11a9 9 0 1 0 2.6-6.4"/><path d="M3 4v5h5"/><path d="M12 7.5V12l3 2"/>',
+    'history': (
+        '<rect x="3" y="4" width="18" height="5" rx="1.2"/>'
+        '<path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/>'
+        '<path d="M10 13h4"/>'
+    ),
+    # Recent Chats uses a round chat bubble with clock hands so it stays
+    # distinct from the generic clock status glyph and the History archive.
+    'recents': (
+        '<path d="M12 20a8 8 0 1 0-6.9-4L4 20l4.2-1.1A8 8 0 0 0 12 20Z"/>'
+        '<path d="M12 7.5V12l3 1.8"/>'
+    ),
     'agent': '<path d="m12 3 1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3Z"/><path d="m19 15 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7L19 15Z"/>',
     'settings': '<path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/>',
     'chat': '<path d="M20 15a3 3 0 0 1-3 3H9l-4 3v-6a3 3 0 0 1-1-2.2V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z"/>',
@@ -444,9 +503,8 @@ _ICON_PATHS = {
     'edit': '<path d="M4 20h4L20 8a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
     'external': '<path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     'terminal': '<path d="m5 7 5 5-5 5"/><path d="M13 17h6"/>',
-    # Transcript copy-command glyph. Kept as its own functional drawing rather
-    # than referencing the brand picker's terminal mark, so changing the brand
-    # mark in the 4 x 4 menu cannot alter this action.
+    # Transcript copy-command glyph. Kept as its own functional drawing so it
+    # stays independent of provider and navigation terminal glyphs.
     'terminal-window': (
         '<rect x="3" y="4.5" width="18" height="15" rx="2.2"/>'
         '<path d="M7 9.5 10.2 12 7 14.5M12 14.5h4.5"/>'
@@ -484,6 +542,7 @@ _PROVIDER_ICONS = {
 
 _ICON_PIXMAP_CACHE: dict[tuple, QPixmap] = {}
 _ICON_CACHE: dict[tuple, QIcon] = {}
+_ICON_SPECS: dict[int, tuple] = {}
 
 
 def _render_icon_pixmap(body, size, tint, dpr):
@@ -507,8 +566,8 @@ def _render_icon_pixmap(body, size, tint, dpr):
 
 
 def icon_pixmap(name, size=18, tint=None, dpr=1.0):
-    tint = tint or color('text_muted')
-    key = ('icon', name, int(size), str(tint), round(float(dpr), 2))
+    tint, _role = resolve_tint(tint, "text_muted")
+    key = ('icon', name, int(size), tint, round(float(dpr), 2))
     cached = _ICON_PIXMAP_CACHE.get(key)
     if cached is not None:
         return cached
@@ -518,47 +577,285 @@ def icon_pixmap(name, size=18, tint=None, dpr=1.0):
     return pixmap
 
 
-def brand_icon_pixmap(name, size=18, tint=None, dpr=1.0):
-    """Render a brand mark from its own resource table.
+def brain_icon_pixmap(size=18, tint=None, dpr=1.0):
+    """Render the fixed Skynet brain mark.
 
-    Functional icons and brand marks are intentionally separate namespaces, so
-    a brand selection cannot change any button or navigation glyph.
+    The brain is intentionally kept outside the functional icon table so it
+    never replaces a button, card, or navigation glyph.
     """
-    tint = tint or color('text_muted')
-    key = ('brand', name, int(size), str(tint), round(float(dpr), 2))
+    tint, _role = resolve_tint(tint, "accent")
+    key = ('brain', int(size), tint, round(float(dpr), 2))
     cached = _ICON_PIXMAP_CACHE.get(key)
     if cached is not None:
         return cached
-    body = _BRAND_MARK_PATHS.get(name, _BRAND_MARK_PATHS['brain'])
-    pixmap = _render_icon_pixmap(body, size, tint, dpr)
+    pixmap = _render_icon_pixmap(_BRAIN, size, tint, dpr)
     _ICON_PIXMAP_CACHE[key] = pixmap
     return pixmap
 
 
+def brain_mask_pixmap(size=18, dpr=1.0):
+    """Render the fixed brain mark as an untinted alpha mask.
+
+    Animated marks cache this mask locally and tint it per frame, so
+    interpolation colors never accumulate in the process-wide icon cache.
+    """
+    return _render_icon_pixmap(
+        _BRAIN, max(1, int(size)), color("text"), dpr)
+
+
+def brain_icon(tint=None, size=18):
+    tint, _role = resolve_tint(tint, "accent")
+    key = ('brain', int(size), tint)
+    cached = _ICON_CACHE.get(key)
+    if cached is not None:
+        return cached
+    value = QIcon(brain_icon_pixmap(size, tint))
+    _ICON_CACHE[key] = value
+    return value
+
+
+def _icon_with_role(name, tint, size):
+    tint_value, role = resolve_tint(tint, "text_muted")
+    key = ('icon', name, int(size), tint_value, role or '')
+    cached = _ICON_CACHE.get(key)
+    if cached is None:
+        cached = QIcon(icon_pixmap(name, size, tint_value))
+        _ICON_CACHE[key] = cached
+    _ICON_SPECS[cached.cacheKey()] = (
+        'icon', name, int(size), role, tint_value)
+    return cached
+
+
 def icon(name, tint=None, size=18):
-    tint = tint or color('text_muted')
-    key = ('icon', name, int(size), str(tint))
-    cached = _ICON_CACHE.get(key)
-    if cached is not None:
-        return cached
-    value = QIcon(icon_pixmap(name, size, tint))
-    _ICON_CACHE[key] = value
-    return value
+    return _icon_with_role(name, tint, size)
 
 
-def brand_icon(name, tint=None, size=18):
-    tint = tint or color('text_muted')
-    key = ('brand', name, int(size), str(tint))
+def state_icon(name, size=17, off_tint=None, on_tint=None):
+    """Build a checkable button icon with Off and On theme colors."""
+    off_value, off_role = resolve_tint(off_tint, "text_muted")
+    on_value, on_role = resolve_tint(on_tint, "accent")
+    key = (
+        'states', name, int(size), off_value, on_value,
+        off_role or '', on_role or '',
+    )
     cached = _ICON_CACHE.get(key)
-    if cached is not None:
-        return cached
-    value = QIcon(brand_icon_pixmap(name, size, tint))
-    _ICON_CACHE[key] = value
-    return value
+    if cached is None:
+        cached = QIcon()
+        cached.addPixmap(
+            icon_pixmap(name, size, off_value),
+            QIcon.Mode.Normal, QIcon.State.Off)
+        cached.addPixmap(
+            icon_pixmap(name, size, on_value),
+            QIcon.Mode.Normal, QIcon.State.On)
+        _ICON_CACHE[key] = cached
+    _ICON_SPECS[cached.cacheKey()] = (
+        'states', name, int(size), off_role, on_role,
+        off_value, on_value)
+    return cached
+
+
+def _refresh_registered_icon(icon_value):
+    if icon_value is None or icon_value.isNull():
+        return None
+    spec = _ICON_SPECS.get(icon_value.cacheKey())
+    if spec is None:
+        return None
+    if spec[0] == 'icon':
+        _, name, size, role, tint_value = spec
+        tint = color(role) if role else tint_value
+        return icon(name, tint, size)
+    if spec[0] == 'states':
+        _, name, size, off_role, on_role, off_value, on_value = spec
+        off_tint = color(off_role) if off_role else off_value
+        on_tint = color(on_role) if on_role else on_value
+        return state_icon(name, size, off_tint, on_tint)
+    return None
+
+
+def _refresh_icon_value(getter, setter):
+    try:
+        current = getter()
+        if current is None or current.isNull():
+            return
+        refreshed = _refresh_registered_icon(current)
+        if refreshed is not None and refreshed.cacheKey() != current.cacheKey():
+            setter(refreshed)
+    except RuntimeError:
+        return
+
+
+def _theme_collect(root, cls, *, include_root=False):
+    items = []
+    if include_root:
+        try:
+            if isinstance(root, cls):
+                items.append(root)
+        except (RuntimeError, AttributeError):
+            pass
+    try:
+        items.extend(root.findChildren(cls))
+    except (RuntimeError, AttributeError):
+        pass
+    return items
+
+
+def _refresh_tab_owner(owner):
+    for index in range(owner.count()):
+        _refresh_icon_value(
+            lambda i=index, w=owner: w.tabIcon(i),
+            lambda value, i=index, w=owner: w.setTabIcon(i, value))
+
+
+def _refresh_combo_items(root, combo_type):
+    for combo in _theme_collect(root, combo_type, include_root=True):
+        for index in range(combo.count()):
+            _refresh_icon_value(
+                lambda i=index, w=combo: w.itemIcon(i),
+                lambda value, i=index, w=combo: w.setItemIcon(i, value))
+
+
+def _refresh_list_items(root, list_type):
+    for listing in _theme_collect(root, list_type, include_root=True):
+        for index in range(listing.count()):
+            item = listing.item(index)
+            if item is not None:
+                _refresh_icon_value(
+                    item.icon,
+                    lambda value, item=item: item.setIcon(value))
+
+
+def _refresh_tree_items(root, tree_type):
+    for tree in _theme_collect(root, tree_type, include_root=True):
+        stack = [tree.topLevelItem(index)
+                 for index in range(tree.topLevelItemCount())]
+        while stack:
+            item = stack.pop()
+            if item is None:
+                continue
+            for column in range(tree.columnCount()):
+                _refresh_icon_value(
+                    lambda i=column, it=item: it.icon(i),
+                    lambda value, i=column, it=item: it.setIcon(i, value))
+            stack.extend(
+                item.child(index) for index in range(item.childCount()))
+
+
+def _refresh_table_items(root, table_type):
+    for table in _theme_collect(root, table_type, include_root=True):
+        for row in range(table.rowCount()):
+            for column in range(table.columnCount()):
+                item = table.item(row, column)
+                if item is not None:
+                    _refresh_icon_value(
+                        item.icon,
+                        lambda value, item=item: item.setIcon(value))
+
+
+def _refresh_menu_actions(root, menu_type, action_type):
+    for menu in _theme_collect(root, menu_type, include_root=True):
+        for action in menu.actions():
+            if isinstance(action, action_type):
+                _refresh_icon_value(action.icon, action.setIcon)
+
+
+def _refresh_theme_label(widget):
+    try:
+        name = widget.property("skynetIconName")
+        if not name:
+            return
+        size = int(widget.property("skynetIconSize") or 16)
+        raw_tint = str(widget.property("skynetIconTint") or "text_muted")
+        dpr = float(widget.property("skynetIconDpr") or 1.5)
+        tint, _role = resolve_tint(raw_tint, "text_muted")
+        widget.setPixmap(icon_pixmap(name, size, tint, dpr))
+    except (RuntimeError, TypeError, ValueError):
+        return
+
+
+def _refresh_line_edit_buttons(root, line_type, button_type):
+    # QLineEdit's internal clear button owns a style-generated icon that keeps
+    # the first palette it was polished with. Replace it with a registered
+    # themed glyph so it follows every theme switch.
+    for line_edit in _theme_collect(root, line_type, include_root=True):
+        try:
+            if not line_edit.isClearButtonEnabled():
+                continue
+            buttons = line_edit.findChildren(button_type)
+        except RuntimeError:
+            continue
+        for button in buttons:
+            try:
+                action = button.defaultAction()
+                current = action.icon() if action is not None else button.icon()
+                if (current is not None and not current.isNull()
+                        and current.cacheKey() in _ICON_SPECS):
+                    if action is not None:
+                        _refresh_icon_value(action.icon, action.setIcon)
+                    else:
+                        _refresh_icon_value(button.icon, button.setIcon)
+                    continue
+                replacement = icon('x', color('text_muted'), 14)
+                if action is not None:
+                    action.setIcon(replacement)
+                else:
+                    button.setIcon(replacement)
+            except RuntimeError:
+                continue
+
+
+def refresh_themed_icons(root=None):
+    """Recolor every theme-derived glyph below ``root`` for the active theme."""
+    if root is None:
+        return
+    try:
+        from PySide6.QtGui import QAction
+        from PySide6.QtWidgets import (
+            QAbstractButton,
+            QComboBox,
+            QLabel,
+            QLineEdit,
+            QListWidget,
+            QMenu,
+            QTabBar,
+            QTableWidget,
+            QTabWidget,
+            QToolButton,
+            QTreeWidget,
+        )
+    except ImportError:
+        return
+    for label in _theme_collect(root, QLabel, include_root=True):
+        if label.property("skynetIconName"):
+            _refresh_theme_label(label)
+    for button in _theme_collect(root, QAbstractButton, include_root=True):
+        _refresh_icon_value(button.icon, button.setIcon)
+        refresh = getattr(button, "refresh_theme", None)
+        if callable(refresh):
+            try:
+                refresh()
+            except RuntimeError:
+                pass
+    for action in _theme_collect(root, QAction, include_root=True):
+        _refresh_icon_value(action.icon, action.setIcon)
+    _refresh_menu_actions(root, QMenu, QAction)
+    for tabs in _theme_collect(root, QTabWidget, include_root=True):
+        _refresh_tab_owner(tabs)
+    for bar in _theme_collect(root, QTabBar, include_root=True):
+        _refresh_tab_owner(bar)
+    _refresh_combo_items(root, QComboBox)
+    _refresh_list_items(root, QListWidget)
+    _refresh_tree_items(root, QTreeWidget)
+    _refresh_table_items(root, QTableWidget)
+    _refresh_line_edit_buttons(root, QLineEdit, QToolButton)
+    return
+
+
+def provider_icon_name(provider):
+    return _PROVIDER_ICONS.get(provider, 'globe')
 
 
 def provider_icon(provider, tint=None, size=18):
-    return icon(_PROVIDER_ICONS.get(provider, 'globe'), tint, size)
+    return icon(provider_icon_name(provider), tint, size)
 
 
 def icon_button(name, tooltip='', tint=None, size=17):

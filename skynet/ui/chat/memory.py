@@ -151,16 +151,15 @@ class ChatMemoryMixin:
         """Release transcripts beyond the configured cache limit.
 
         ``limit`` is the total number of loaded transcripts, including the
-        active one. ``-1`` disables eviction. Live/busy chats are never
-        released and may keep the process above the requested limit.
+        active one. Values below one are clamped to one so transcripts are
+        always evicted eventually. Live/busy chats are never released and may
+        keep the process above the requested limit.
         """
         if limit is None:
             try:
-                limit = int(self.settings.get("chat_transcript_cache_size", -1))
+                limit = int(self.settings.get("chat_transcript_cache_size", 2))
             except (TypeError, ValueError, AttributeError):
-                limit = -1
-        if limit < 0:
-            return MemoryRelease(kept_transcripts=len(self.loaded_transcript_ids()))
+                limit = 2
         keep = self._busy_chat_ids()
         loaded = self.loaded_transcript_ids()
         wanted = max(1, int(limit))
@@ -202,10 +201,8 @@ class ChatMemoryMixin:
     def schedule_transcript_trim(self):
         """Trim after the current switch/render event completes."""
         try:
-            limit = int(self.settings.get("chat_transcript_cache_size", -1))
+            int(self.settings.get("chat_transcript_cache_size", 2))
         except (TypeError, ValueError, AttributeError):
-            return
-        if limit < 0:
             return
         QTimer.singleShot(0, self.release_inactive_transcripts)
 

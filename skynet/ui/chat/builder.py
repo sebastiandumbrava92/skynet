@@ -24,6 +24,7 @@ from skynet.settings import (
     DEFAULT_COMPOSER_CONTEXT_PLACEMENT,
     normalize_composer_context_placement,
 )
+from skynet.ui.chat.empty_mark import EmptyChatMark
 from skynet.ui.chat.machines.scroll import ScrollState
 from skynet.ui.chat.navigation import TurnMinimap
 from skynet.ui.chat.pinned_header import PINNED_HEADER_REFRESH_MS
@@ -95,6 +96,7 @@ class ChatPageBuilderMixin:
 
     def _make_chat_page(self):
         page = QWidget()
+        self._chat_page_widget = page
         page_layout = QGridLayout(page)
         page_layout.setContentsMargins(0, 2, 0, 8)
         page_layout.setSpacing(6)
@@ -112,19 +114,13 @@ class ChatPageBuilderMixin:
         self._make_mirror_glyph_overlay(page_layout, page)
         self._apply_composer_context_placement()
         self._update_composer_meta()
+        self.sync_chat_side_lane()
         self._render_chat(force_bottom=True)
         return page
 
     def _make_mirror_glyph_overlay(self, page_layout, page):
         from skynet.ui.chat.mirror_glyph import MirrorGlyphOverlay
-        self.mirror_glyph_overlay = MirrorGlyphOverlay(
-            page,
-            composer_shell=getattr(self, "composer_shell", None),
-            bottom_widgets=(
-                getattr(self, "queue_panel", None),
-                getattr(self, "chat_activity", None),
-            ),
-        )
+        self.mirror_glyph_overlay = MirrorGlyphOverlay(page)
         self.mirror_glyph = self.mirror_glyph_overlay.glyph
         self.mirror_glyph.clicked.connect(self._toggle_mirror_glyph)
         self.mirror_glyph_overlay.raise_()
@@ -205,6 +201,42 @@ class ChatPageBuilderMixin:
         if getattr(self, "_pinned_row", None) is not None:
             self._pinned_width = 0
             self._schedule_pinned_header_update()
+        self.sync_chat_side_lane()
+
+    def sync_chat_side_lane(self):
+        """Reserve the right-side lane shared by the minimap and Mirror button.
+
+        The reading column, activity footer, queue, and composer are centered,
+        but when the window contracts they must stop short of the right edge so
+        the turn minimap and Mirror affordance both remain in the side lane.
+        """
+        from skynet.ui.chat.mirror_glyph import MIRROR_GLYPH_LANE_WIDTH
+        page = getattr(self, "_chat_page_widget", None)
+        if page is None:
+            return
+        try:
+            width = page.width()
+        except RuntimeError:
+            return
+        if width <= 0:
+            return
+        spec = presentation_style_spec()
+        lane = MIRROR_GLYPH_LANE_WIDTH
+        rows = (
+            ("reading_layout", spec.transcript.max_width),
+            ("activity_row_layout", spec.composer.max_width),
+            ("queue_row_layout", spec.composer.max_width),
+            ("compose_row_layout", spec.composer.max_width),
+        )
+        for name, max_width in rows:
+            layout = getattr(self, name, None)
+            if layout is None:
+                continue
+            right = max(0, min(lane, max_width + 2 * lane - width))
+            margins = layout.contentsMargins()
+            if margins.right() != right:
+                layout.setContentsMargins(
+                    margins.left(), margins.top(), right, margins.bottom())
 
     def _make_selection_bar(self, layout, page):
         host = self.host
@@ -269,6 +301,7 @@ class ChatPageBuilderMixin:
         self.chat_scroll_content.setMaximumWidth(spec.transcript.max_width)
         reading_area = QWidget()
         reading_layout = QHBoxLayout(reading_area)
+        self.reading_layout = reading_layout
         reading_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         reading_layout.setContentsMargins(0, 0, 0, 0)
         reading_layout.addStretch(1)
@@ -283,6 +316,14 @@ class ChatPageBuilderMixin:
         chat_area_layout = QGridLayout(self.chat_area)
         chat_area_layout.setContentsMargins(0, 0, 0, 0)
         chat_area_layout.addWidget(self.chat_scroll, 0, 0)
+        self.empty_chat_mark = EmptyChatMark(
+            self.chat_area,
+            motion=getattr(self, "motion", None),
+            settings=getattr(self, "settings", None),
+            settings_service=getattr(self, "settings_service", None),
+        )
+        self.empty_chat_mark.hide()
+        chat_area_layout.addWidget(self.empty_chat_mark, 0, 0)
         self.jump_bottom_button = QPushButton("Latest reply")
         self.jump_bottom_button.setObjectName("jumpPill")
         self.jump_bottom_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -354,6 +395,29 @@ class ChatPageBuilderMixin:
             widget.installEventFilter(self.parent)
         layout.addWidget(self.chat_area, 1)
 
+    def _sync_empty_chat_mark(self, *, empty=None):
+        """Show the centered brain mark only when the transcript is empty."""
+        mark = getattr(self, "empty_chat_mark", None)
+        if mark is None:
+            return
+        chat = None
+        if empty is None:
+            chat = self.active_chat()
+            empty = not chat or not chat.get("messages")
+        if empty:
+            chat_id = getattr(self.host, "active_chat_id", None)
+            if chat_id is None and chat:
+                chat_id = chat.get("id")
+            request_for_chat = getattr(self, "request_for_chat", None)
+            if chat_id is not None and callable(request_for_chat):
+                try:
+                    active_request_id, _request = request_for_chat(chat_id)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    active_request_id = None
+                if active_request_id:
+                    empty = False
+        mark.setVisible(bool(empty))
+
     def _sync_turn_minimap_inset(self, *_args):
         """Keep the written-files rail clear of the active navigator width."""
         panel = getattr(self, "written_files_panel", None)
@@ -382,6 +446,7 @@ class ChatPageBuilderMixin:
         self.chat_activity.hide()
         activity_layout.addWidget(self.chat_activity, 1)
         activity_row = QHBoxLayout()
+        self.activity_row_layout = activity_row
         activity_row.addStretch(1)
         activity_row.addWidget(activity_shell, 100)
         activity_row.addStretch(1)
@@ -561,11 +626,13 @@ class ChatPageBuilderMixin:
         self.queue_panel.resume_requested.connect(self._resume_queue)
         self.queue_panel.apply_presentation_metrics(metrics)
         queue_row = QHBoxLayout()
+        self.queue_row_layout = queue_row
         queue_row.addStretch(1)
         queue_row.addWidget(self.queue_panel, 100)
         queue_row.addStretch(1)
         layout.addLayout(queue_row)
         compose_row = QHBoxLayout()
+        self.compose_row_layout = compose_row
         compose_row.addStretch(1)
         compose_row.addWidget(compose, 100)
         compose_row.addStretch(1)

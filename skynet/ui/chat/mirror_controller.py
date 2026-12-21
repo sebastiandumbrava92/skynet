@@ -139,6 +139,38 @@ class MirrorController:
             except RuntimeError:
                 continue
 
+    def _for_each_brain_mark(self, method, *args, **kwargs):
+        for window in list(self._windows.values()):
+            page = getattr(window, "view", None)
+            mark = getattr(page, "empty_chat_mark", None)
+            if mark is None:
+                continue
+            callback = getattr(mark, method, None)
+            if not callable(callback):
+                continue
+            try:
+                callback(*args, **kwargs)
+            except RuntimeError:
+                continue
+
+    def set_brain_activity(self, rate, active=None):
+        self._for_each_brain_mark(
+            "set_activity_rate", rate, active=active)
+
+    def finish_brain_activity(self):
+        self._for_each_brain_mark("finish_activity")
+
+    def error_brain_activity(self):
+        self._for_each_brain_mark("error_activity")
+
+    def set_brain_state(self, state):
+        """Compatibility bridge for terminal brain transitions."""
+        normalized = str(state or "idle").strip().lower()
+        if normalized == "done":
+            self.finish_brain_activity()
+        elif normalized == "error":
+            self.error_brain_activity()
+
     def apply_presentation_layout(self, style_id=None):
         for window in list(self._windows.values()):
             apply_mirror = getattr(window, "apply_presentation_layout", None)

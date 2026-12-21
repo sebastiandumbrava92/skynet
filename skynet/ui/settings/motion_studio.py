@@ -113,6 +113,14 @@ class MotionStudio(QWidget):
 
     # -- policy and scenario ---------------------------------------------
 
+    def apply_theme(self):
+        self.view.apply_theme()
+        refresh = getattr(self.director, "refresh_theme", None)
+        if callable(refresh):
+            refresh()
+        self.scroll.viewport().update()
+        self.update()
+
     def set_policy(self, policy):
         """Use the current Settings policy for the next playback."""
         if policy == self._policy:

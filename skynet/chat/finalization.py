@@ -102,6 +102,9 @@ class ChatFinalizationMixin:
                 return
         if request is not None:
             request["awaiting_approval"] = True
+            notify = getattr(self, "notify_work_changed", None)
+            if callable(notify):
+                notify()
             self.render_dashboard()
             self.show_toast(
                 "An agent action needs your approval.", "Review",
@@ -157,11 +160,47 @@ class ChatFinalizationMixin:
                 "Request failed · details are saved in the conversation", 8000)
             self.show_toast("Request failed. See the conversation for details.")
 
+    @staticmethod
+    def _brain_terminal_state(status, error, resolved):
+        kind = getattr(resolved, "value", None)
+        if not isinstance(kind, str):
+            kind = resolved if isinstance(resolved, str) else None
+        if kind is None:
+            # Compatibility fallback for injected finish_generation stubs.
+            if status == "failed":
+                return "error"
+            if status in ("", "completed"):
+                return "done"
+            return "idle"
+        if kind == "failed":
+            return "error"
+        if kind == "completed":
+            return "done"
+        # Empty/stopped/disconnected/discarded turns return to idle without
+        # flashing the failure or completion animation.
+        return "idle"
+
     def _finalize_generation(self, request_id, status="", error=""):
         request = self.requests.get(request_id)
         chat_id = request.get("chat_id") if request is not None else None
         result = self.finish_generation(
             request_id, TerminalOutcome(kind=status or "completed", error=error))
+        terminal_state = self._brain_terminal_state(status, error, result)
+        # Token-rate activity is updated from remaining requests. The finish
+        # flourish only plays when no other background work remains.
+        actions = getattr(self, "actions", None)
+        if not getattr(self, "requests", None):
+            if terminal_state == "error":
+                setter = getattr(actions, "error_brain_activity", None)
+                if callable(setter):
+                    setter()
+            elif terminal_state == "done":
+                setter = getattr(actions, "finish_brain_activity", None)
+                if callable(setter):
+                    setter()
+        sync_activity = getattr(self, "_sync_brain_activity", None)
+        if callable(sync_activity):
+            sync_activity()
         if chat_id:
             self._publish_session(
                 chat_id, "turn_finalized",

@@ -65,6 +65,9 @@ class ProductFormMixin:
         else:
             forms[form_id] = deepcopy(form)
         request['phase'] = 'Waiting for your answer'
+        callback = getattr(self, 'work_changed', None)
+        if callable(callback):
+            callback()
         if request.get('chat_id') == self.form_surface.active_chat_id():
             self.render_chat()
         elif is_new:
@@ -121,6 +124,9 @@ class ProductFormMixin:
             request['phase'] = ''
             self.form_surface.dismiss_prompt(request_id)
             self._dismiss_request_notifications(request_id)
+        callback = getattr(self, 'work_changed', None)
+        if callable(callback):
+            callback()
         # The sidebar "needs answer" marker is derived from ``forms``. Refresh
         # it here as well; otherwise the attention dot survives until some
         # unrelated action rebuilds the recents list.

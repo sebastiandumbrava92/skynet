@@ -107,7 +107,7 @@ def test_composer_context_placement_moves_selectors_and_inspect(qtbot, profile_h
         _close_window(qtbot, window)
 
 
-def test_mirror_glyph_yields_to_composer_when_window_contracts(
+def test_mirror_glyph_reserves_side_lane_when_window_contracts(
         qtbot, profile_home):
     window = _open_chat_window(qtbot, profile_home)
     page = window.chat_page_feature
@@ -127,22 +127,57 @@ def test_mirror_glyph_yields_to_composer_when_window_contracts(
         assert not glyph.intersects(shell)
         assert not glyph.intersects(send)
         assert page_widget.rect().contains(glyph)
-        assert glyph.bottom() < shell.top()
+        assert glyph.left() > shell.right()
 
         # While a turn is running, the activity footer shows its elapsed timer
-        # above the composer; the glyph must yield above that row as well.
+        # above the composer; the reserved side lane keeps them clear too.
         page.chat_activity.show()
         qtbot.wait(30)
         glyph = page_rect(page.mirror_glyph)
         activity = page_rect(page.chat_activity)
         assert not glyph.intersects(activity)
-        assert glyph.bottom() < activity.top()
+        assert glyph.left() > activity.right()
 
         window.resize(1400, 700)
         qtbot.wait(30)
         glyph = page_rect(page.mirror_glyph)
         shell = page_rect(page.composer_shell)
         assert glyph.left() > shell.right()
+    finally:
+        _close_window(qtbot, window)
+
+
+def test_contracted_chat_lane_keeps_minimap_and_mirror_button(
+        qtbot, profile_home):
+    window = _open_chat_window(qtbot, profile_home)
+    page = window.chat_page_feature
+    try:
+        window.conversations.create(
+            "lane-chat", title="Lane", updated=0, messages=[],
+            favorite=False, archived=False, project_root="")
+        window.conversations.append_message(
+            "lane-chat", {"role": "user", "content": "Hello", "created": 0})
+        window.conversations.append_message(
+            "lane-chat", {"role": "assistant", "content": "Done", "created": 0})
+        window.active_chat_id = "lane-chat"
+        window.shell_feature.navigate("Chat")
+        page.render_chat(force_bottom=True)
+        page.refresh_mirror_glyph()
+        window.resize(900, 700)
+        qtbot.wait(30)
+
+        page_widget = page.mirror_glyph_overlay.parentWidget()
+
+        def page_rect(widget):
+            origin = widget.mapTo(page_widget, widget.rect().topLeft())
+            return QRect(origin, widget.size())
+
+        assert page.turn_minimap.isVisible()
+        minimap = page_rect(page.turn_minimap)
+        glyph = page_rect(page.mirror_glyph)
+        assert page_widget.rect().contains(minimap)
+        assert page_widget.rect().contains(glyph)
+        assert not minimap.intersects(glyph)
     finally:
         _close_window(qtbot, window)
 

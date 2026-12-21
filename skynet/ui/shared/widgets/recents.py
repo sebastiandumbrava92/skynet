@@ -6,7 +6,6 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
-    QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
@@ -23,7 +22,7 @@ from skynet.ui.shared.theme import (
     text_scale,
     ui_font_family,
 )
-from skynet.ui.shared.widgets.components import BusySpinner, DismissButton, label
+from skynet.ui.shared.widgets.components import BusySpinner, DismissButton, label, theme_icon_label
 from skynet.ui.shared.widgets.conversation_list import remove_list_item
 
 TITLE_BASE_PX = 12
@@ -431,9 +430,8 @@ class RecentChatsPanel(QWidget):
         empty = QHBoxLayout(self.empty)
         empty.setContentsMargins(10, 8, 8, 10)
         empty.setSpacing(9)
-        self.empty_icon = QLabel()
+        self.empty_icon = theme_icon_label('recents', 16, 'text_faint', 1.0)
         self.empty_icon.setFixedSize(18, 18)
-        self.empty_icon.setPixmap(icon_pixmap('clock', 16, color('text_faint')))
         empty.addWidget(self.empty_icon, 0, Qt.AlignmentFlag.AlignTop)
         copy = QVBoxLayout()
         copy.setContentsMargins(0, 0, 0, 0)

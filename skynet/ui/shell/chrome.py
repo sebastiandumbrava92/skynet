@@ -1,7 +1,7 @@
 """Shell layout and theme helpers."""
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -14,28 +14,24 @@ from PySide6.QtWidgets import (
 )
 
 from skynet.platform.appearance import DEFAULT_THEME
-from skynet.platform.brand import DEFAULT_BRAND_ICON, normalize_brand_icon
 from skynet.platform.perf import perf_span
 from skynet.ui.shared.theme import (
-    brand_icon,
-    brand_icon_pixmap,
+    brain_icon,
     build_stylesheet,
-    icon_pixmap,
     is_dark_theme,
     presentation_style,
     set_presentation_style,
     set_theme_name,
     set_ui_font_family,
+    state_icon,
     system_theme_name,
     theme_label,
-    theme_name,
 )
 from skynet.ui.shared.theme import color as theme_color
 from skynet.ui.shared.widgets.code_block import CodeBlock
 from skynet.ui.shared.widgets.components import GlyphButton, card_heading
 from skynet.ui.shared.widgets.dialogs import AboutDialog
 from skynet.ui.shared.widgets.diff_widgets import DiffView
-from skynet.ui.shared.widgets.icon_picker import IconPickerPopup, place_icon_picker
 from skynet.ui.shared.widgets.markdown import MarkdownView
 from skynet.ui.shared.widgets.output_widgets import OutputEventCard, ShellEventCard
 
@@ -67,12 +63,8 @@ class ShellChromeMixin:
             button = QPushButton(title.replace("&", "&&"))
             button.setObjectName("railNav")
             button.setCheckable(True)
-            rail_icon = QIcon()
-            rail_icon.addPixmap(icon_pixmap(icon_name, 17, theme_color("text_muted")),
-                                QIcon.Mode.Normal, QIcon.State.Off)
-            rail_icon.addPixmap(icon_pixmap(icon_name, 17, theme_color("accent")),
-                                QIcon.Mode.Normal, QIcon.State.On)
-            button.setIcon(rail_icon)
+            button.setIcon(state_icon(
+                icon_name, 17, theme_color("text_muted"), theme_color("accent")))
             button.setIconSize(QSize(17, 17))
             # Match the sidebar rail so descenders are not clipped when the
             # settings rail is tight on vertical space.
@@ -99,43 +91,54 @@ class ShellChromeMixin:
         container.nav_entries = entries
         return container
 
-    def _brand_icon_name(self):
-        return normalize_brand_icon(
-            self.host.settings.get("brand_icon", DEFAULT_BRAND_ICON))
+    def _refresh_brain_icon(self):
+        host = self.host
+        icon_value = brain_icon(theme_color("accent"), 32)
+        host.setWindowIcon(icon_value)
+        app = QApplication.instance()
+        if app is not None:
+            app.setWindowIcon(icon_value)
+        mark = getattr(self, "brain_mark", None)
+        if mark is not None:
+            mark.refresh_theme()
 
-    def _refresh_brand_icon(self, name=None):
-        name = normalize_brand_icon(name or self._brand_icon_name())
-        self.host.setWindowIcon(brand_icon(name, theme_color("accent"), 32))
-        brand_mark = getattr(self, "brand_mark", None)
-        if brand_mark is not None:
-            brand_mark.setPixmap(
-                brand_icon_pixmap(name, 24, theme_color("accent"), 1.5))
+    def _brain_marks(self):
+        mark = getattr(self, "brain_mark", None)
+        if mark is not None:
+            yield mark
+        page = getattr(self.host, "chat_page_feature", None)
+        empty_mark = getattr(page, "empty_chat_mark", None)
+        if empty_mark is not None:
+            yield empty_mark
 
-    def _open_icon_picker(self):
-        popup = getattr(self, "_icon_picker", None)
-        if popup is not None and popup.isVisible():
-            popup.close()
-            return
-        if popup is not None:
-            popup.deleteLater()
-        popup = IconPickerPopup(self.parent, current=self._brand_icon_name())
-        self._icon_picker = popup
+    def _propagate_brain(self, method, *args):
+        controller = getattr(self.host, "mirror_controller", None)
+        propagate = getattr(controller, method, None)
+        if callable(propagate):
+            propagate(*args)
 
-        def forget(*_args):
-            if getattr(self, "_icon_picker", None) is popup:
-                self._icon_picker = None
+    def set_brain_activity(self, rate, active=None):
+        for mark in self._brain_marks():
+            mark.set_activity_rate(rate, active=active)
+        self._propagate_brain("set_brain_activity", rate, active)
 
-        popup.destroyed.connect(forget)
-        popup.icon_selected.connect(self._select_brand_icon)
-        place_icon_picker(popup, self.brand_mark)
-        popup.show()
-        popup.raise_()
+    def finish_brain_activity(self):
+        for mark in self._brain_marks():
+            mark.finish_activity()
+        self._propagate_brain("finish_brain_activity")
 
-    def _select_brand_icon(self, name):
-        name = normalize_brand_icon(name)
-        self.host.settings_service.set("brand_icon", name, save="none")
-        self._refresh_brand_icon(name)
-        self.actions.save_data()
+    def error_brain_activity(self):
+        for mark in self._brain_marks():
+            mark.error_activity()
+        self._propagate_brain("error_brain_activity")
+
+    def set_brain_state(self, state):
+        """Compatibility bridge for terminal brain transitions."""
+        normalized = str(state or "idle").strip().lower()
+        if normalized == "done":
+            self.finish_brain_activity()
+        elif normalized == "error":
+            self.error_brain_activity()
 
     def _sync_follow_system_check(self, checked):
         check = getattr(self.host, "follow_system_check", None)
@@ -187,7 +190,6 @@ class ShellChromeMixin:
 
     def _apply_theme(self, name, *, manual=True, save=True):
         host = self.host
-        previous = theme_name()
         name = set_theme_name(name)
         if manual:
             host.settings_service.set("appearance", name, save="none")
@@ -196,7 +198,6 @@ class ShellChromeMixin:
                     "appearance_follow_system", False, save="none")
                 self._sync_follow_system_check(False)
         app = QApplication.instance()
-        changed = name != previous
         if app is not None:
             set_presentation_style(
                 host.settings.get("presentation_style", presentation_style()))
@@ -204,7 +205,6 @@ class ShellChromeMixin:
             with perf_span("theme.stylesheet.build", theme=name):
                 sheet = build_stylesheet()
             if app.styleSheet() != sheet:
-                changed = True
                 with perf_span("theme.stylesheet.apply", theme=name):
                     # Qt's full-to-full stylesheet transition is dramatically
                     # slower than clearing the old sheet first, especially with
@@ -236,10 +236,10 @@ class ShellChromeMixin:
                                     continue
                         _restore_scrolls()
                         QTimer.singleShot(0, host, _restore_scrolls)
-        if not changed:
-            if save and manual:
-                self.actions.save_data()
-            return
+        # Always synchronise palette, swatch state, and generated glyphs. A
+        # page or window can be built from a palette and then re-enter the same
+        # theme name (for example after restoring a profile); skipping this
+        # path leaves cached pixmaps colored by the previous palette.
         with perf_span("theme.palette", theme=name):
             self._apply_palette()
         shadow = getattr(host.chat_page_feature, "composer_shadow", None)

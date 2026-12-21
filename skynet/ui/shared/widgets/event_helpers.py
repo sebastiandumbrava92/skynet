@@ -14,8 +14,8 @@ from skynet.domain.tool_kinds import tool_event_kind
 from skynet.ui.shared.theme import (
     color,
     icon,
-    icon_pixmap,
 )
+from skynet.ui.shared.widgets.labels import set_theme_icon
 
 EVENT_ICONS = {
     'completed': 'check',
@@ -75,8 +75,8 @@ def apply_state_style(label_widget, state):
 
 def apply_event_icon(label_widget, state, fallback='tool', tint=None):
     name = EVENT_ICONS.get(state, fallback)
-    tint = tint or color('text_muted')
-    label_widget.setPixmap(icon_pixmap(name, 13, tint, 1.5))
+    set_theme_icon(
+        label_widget, name, 13, "text_muted" if tint is None else tint, 1.5)
     label_widget.setToolTip(str(state or '').replace('_', ' ').title())
 
 

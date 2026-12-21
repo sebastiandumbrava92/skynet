@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (
 
 from skynet.platform.perf import ENABLED as PERF_ENABLED
 from skynet.platform.perf import perf_span
-from skynet.ui.shared.theme import color, icon_pixmap, syntax_style
-from skynet.ui.shared.widgets.components import CopyGlyphButton
+from skynet.ui.shared.theme import color, syntax_style
+from skynet.ui.shared.widgets.components import CopyGlyphButton, set_theme_icon
 
 _HTML_FORMATTERS: dict[str, HtmlFormatter] = {}
 
@@ -88,7 +88,7 @@ class CodeBlock(QFrame):
         header.setContentsMargins(2, 0, 2, 0)
         self.mark = QLabel()
         self.mark.setFixedSize(12, 12)
-        self.mark.setPixmap(icon_pixmap('file', 12, color('text_faint'), 1.5))
+        set_theme_icon(self.mark, 'file', 12, 'text_faint', 1.5)
         header.addWidget(self.mark)
         self.language = QLabel()
         self.language.setObjectName('eventMeta')
@@ -123,7 +123,7 @@ class CodeBlock(QFrame):
         """Re-highlight code with the active theme's syntax colors."""
         self.view.setStyleSheet(
             f'QTextBrowser {{ background: {color("code_bg")}; border: none; padding: 5px; }}')
-        self.mark.setPixmap(icon_pixmap('file', 12, color('text_faint'), 1.5))
+        set_theme_icon(self.mark, 'file', 12, 'text_faint', 1.5)
         self.copy_button.refresh_theme()
         if self._streaming:
             # The open block is plain text until its fence closes; the final

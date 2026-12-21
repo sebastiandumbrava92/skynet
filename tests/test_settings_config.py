@@ -28,6 +28,15 @@ def test_completion_notifications_default_on_and_explicit_off_is_kept():
     assert disabled["desktop_notifications"] is False
 
 
+def test_keep_awake_while_running_defaults_on_and_preserves_explicit_off():
+    assert normalize_config({})["settings"]["keep_awake_while_running"] is True
+
+    disabled = normalize_config({
+        "settings": {"keep_awake_while_running": False},
+    })["settings"]
+    assert disabled["keep_awake_while_running"] is False
+
+
 def test_transcript_presentation_defaults_are_normalized():
     settings = normalize_config({})["settings"]
 

@@ -184,9 +184,8 @@ def test_shell_card_copy_actions_acknowledge_the_click(qtbot):
     assert card.copy_output.is_confirmed()
 
 
-def test_shell_card_copy_command_uses_a_decoupled_terminal_glyph(qtbot, monkeypatch):
+def test_shell_card_copy_command_uses_a_decoupled_terminal_glyph(qtbot):
     from skynet.ui.shared import theme
-    from skynet.ui.shared.theme import brand_marks
     from skynet.ui.shared.widgets.output_widgets import ShellEventCard
 
     card = ShellEventCard({
@@ -205,17 +204,11 @@ def test_shell_card_copy_command_uses_a_decoupled_terminal_glyph(qtbot, monkeypa
     # two glyphs must not be mistaken for each other side by side.
     assert card.copy_output.icon().cacheKey() != prompt.cacheKey()
 
-    # The transcript glyph is a functional icon, not the 4 x 4 picker's brand
-    # mark. Changing the picker's terminal mark must leave this action alone.
-    assert 'terminal-window' not in brand_marks.BRAND_MARK_PATHS
-    baseline = theme.icon_pixmap(
-        'terminal-window', 13, theme.color('text_faint'))
-    monkeypatch.setitem(
-        brand_marks.BRAND_MARK_PATHS, 'terminal',
-        '<circle cx="12" cy="12" r="9"/>')
-    theme._ICON_PIXMAP_CACHE.clear()
-    assert theme.icon_pixmap(
-        'terminal-window', 13, theme.color('text_faint')).toImage() == baseline.toImage()
+    # The transcript glyph is a functional icon, distinct from the terminal
+    # glyph used by navigation and provider badges.
+    assert 'terminal-window' in theme._ICON_PATHS
+    assert theme._ICON_PATHS['terminal-window'] != theme._ICON_PATHS['terminal']
+    assert 'brain' not in theme._ICON_PATHS
 
 
 def test_output_card_copy_action_acknowledges_the_click(qtbot):

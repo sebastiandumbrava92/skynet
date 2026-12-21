@@ -129,6 +129,30 @@ def test_renderer_rejects_unsupported_environments():
     assert image is None
 
 
+def test_renderer_translates_extensible_arrows():
+    image = render_math(
+        "\\text{Routine} \\xrightarrow{\\text{Observation}} \\text{Profile}",
+        display=True, color="#e8e8e8", font_px=14.0, font_descent=4.0)
+
+    assert image is not None
+
+
+def test_renderer_translates_arrows_with_both_labels():
+    image = render_math(
+        "\\xrightarrow[below]{above}",
+        display=True, color="#e8e8e8", font_px=14.0, font_descent=4.0)
+
+    assert image is not None
+
+
+def test_renderer_translates_stackrel():
+    image = render_math(
+        "\\stackrel{top}{\\sim}",
+        display=True, color="#e8e8e8", font_px=14.0, font_descent=4.0)
+
+    assert image is not None
+
+
 def test_tall_inline_formula_uses_middle_alignment():
     image = render_math(
         "\\sum_{i=1}^{n} i^2", display=False, color="#e8e8e8",

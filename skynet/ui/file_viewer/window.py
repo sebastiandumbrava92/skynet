@@ -21,7 +21,13 @@ from PySide6.QtWidgets import (
 from skynet.ui.file_viewer.tab import (
     FileViewerTab as FileViewerTab,
 )
-from skynet.ui.shared.theme import color, icon, theme_name
+from skynet.ui.shared.theme import (
+    color,
+    icon,
+    theme_name,
+    theme_palette,
+)
+from skynet.ui.shared.widgets.components import refresh_theme_icons
 from skynet.ui.shared.window_chrome import install_window_chrome
 
 
@@ -413,7 +419,7 @@ class FileViewerWindow(QDialog):
         elif tab.drift:
             name, tone = "alert", "warning"
         elif tab.current_truncated:
-            name, tone = "history", "text_muted"
+            name, tone = "file", "text_muted"
         else:
             self.tabs.setTabIcon(index, QIcon())
             return
@@ -548,8 +554,11 @@ class FileViewerWindow(QDialog):
         if not force and name == self._theme_name:
             return
         self._theme_name = name
+        self.setPalette(theme_palette(name))
+        refresh_theme_icons(self)
         for tab in self._tabs():
             tab.apply_theme()
+            self._sync_tab_icon(tab)
         self.tabs_button.setIcon(icon("layers", color("text_muted"), 13))
         self.recent_button.setIcon(icon("folder", color("text_muted"), 13))
 

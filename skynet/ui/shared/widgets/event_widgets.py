@@ -13,13 +13,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from skynet.ui.shared.theme import color, icon, icon_pixmap
+from skynet.ui.shared.theme import color, icon
 from skynet.ui.shared.widgets.components import (
     BusySpinner,
     event_kind,
     prepare_approval_reply,
     release_focus_before_removal,
     save_duration,
+    set_theme_icon,
 )
 from skynet.ui.shared.widgets.output_widgets import OutputEventCard, ShellEventCard
 from skynet.ui.shared.widgets.scroll_repaint import scroll_repaint_batch
@@ -312,7 +313,7 @@ class SubagentToolCard(QFrame):
         header.setSpacing(7)
         self.icon = QLabel()
         self.icon.setFixedWidth(14)
-        self.icon.setPixmap(icon_pixmap('agent', 14, color('accent')))
+        set_theme_icon(self.icon, 'agent', 14, 'accent', 1.0)
         header.addWidget(self.icon)
         self.toggle = QPushButton()
         self.toggle.setObjectName('quiet')

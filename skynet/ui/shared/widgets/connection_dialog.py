@@ -20,8 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from skynet.ui.shared.theme import color as theme_color
-from skynet.ui.shared.theme import icon, icon_pixmap, provider_icon
-from skynet.ui.shared.widgets.components import label
+from skynet.ui.shared.theme import icon, provider_icon
+from skynet.ui.shared.widgets.components import label, theme_icon_label
 from skynet.ui.shared.widgets.confirm_dialog import confirm_action
 from skynet.ui.shared.widgets.selectors import Dropdown, compact_dropdown
 from skynet.ui.shared.window_chrome import install_window_chrome
@@ -398,11 +398,10 @@ class ConnectionDialog(QDialog):
         root.setSpacing(14)
         heading = QHBoxLayout()
         heading.setSpacing(11)
-        mark = QLabel()
+        mark = theme_icon_label("wifi", 21, "accent", 1.5)
         mark.setObjectName("statIcon")
         mark.setFixedSize(42, 42)
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setPixmap(icon_pixmap("wifi", 21, theme_color("accent"), 1.5))
         heading.addWidget(mark)
         heading_copy = QVBoxLayout()
         heading_copy.setSpacing(1)
