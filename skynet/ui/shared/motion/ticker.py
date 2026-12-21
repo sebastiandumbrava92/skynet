@@ -41,6 +41,9 @@ class MotionTicker(QObject):
     def is_active(self):
         return self._timer.isActive()
 
+    def has(self, key):
+        return key in self._subscribers
+
     def _sync(self):
         if not self._subscribers:
             self._timer.stop()

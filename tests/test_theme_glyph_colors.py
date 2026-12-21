@@ -184,3 +184,62 @@ def _opaque_colors(pixmap):
             if color.alpha() >= 200:
                 colors.add(color.name())
     return colors
+
+
+def test_new_chat_glyphs_recolor_after_dark_light_dark(qtbot, profile_home):
+    """The New chat glyph must not keep the light theme's ink in dark mode."""
+    from skynet.app.window import SkynetWindow
+    from skynet.ui.shared import theme
+
+    window = SkynetWindow()
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.wait(20)
+    try:
+        sidebar = window.shell_feature.sidebar_new_chat_button
+        dashboard = window.dashboard_feature.dashboard_start_button
+        for name in ("graphite", "fog", "graphite"):
+            window.shell_feature.apply_theme(name)
+            expected = str(theme.color("accent_text"))
+            for button in (sidebar, dashboard):
+                assert expected in _icon_colors(button.icon())
+    finally:
+        window._quit_requested = True
+        window.close()
+        qtbot.waitUntil(lambda: not window.isVisible(), timeout=5000)
+
+
+def test_icon_cache_keeps_roles_that_share_a_hex_separate(qtbot):
+    from skynet.ui.shared import theme
+    from skynet.ui.shared.widgets.components import refresh_theme_icons
+
+    original = theme.theme_name()
+    root = QWidget()
+    qtbot.addWidget(root)
+    accent_button = QPushButton(root)
+    surface_button = QPushButton(root)
+    try:
+        theme.set_theme_name("fog")
+        accent_button.setIcon(
+            theme.icon("message", theme.color("accent_text"), 15))
+        surface_button.setIcon(
+            theme.icon("message", theme.color("surface_raised"), 15))
+        # Fog gives both roles the same hex; graphite separates them.
+        theme.set_theme_name("graphite")
+        refresh_theme_icons(root)
+        assert str(theme.color("accent_text")) in _icon_colors(
+            accent_button.icon())
+        assert str(theme.color("surface_raised")) in _icon_colors(
+            surface_button.icon())
+    finally:
+        theme.set_theme_name(original)
+
+
+def _icon_colors(icon, size=15):
+    image = icon.pixmap(size, size).toImage()
+    return {
+        image.pixelColor(x, y).name()
+        for y in range(image.height())
+        for x in range(image.width())
+        if image.pixelColor(x, y).alpha() >= 100
+    }

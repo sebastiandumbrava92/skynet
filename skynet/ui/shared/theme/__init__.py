@@ -566,8 +566,11 @@ def _render_icon_pixmap(body, size, tint, dpr):
 
 
 def icon_pixmap(name, size=18, tint=None, dpr=1.0):
-    tint, _role = resolve_tint(tint, "text_muted")
-    key = ('icon', name, int(size), tint, round(float(dpr), 2))
+    tint, role = resolve_tint(tint, "text_muted")
+    # Keep role identity in the key as well as the resolved color: two tokens
+    # can share a hex value in one palette but diverge in another, and they
+    # must never share a cached pixmap/QIcon identity across the switch.
+    key = ('icon', name, int(size), tint, role or '', round(float(dpr), 2))
     cached = _ICON_PIXMAP_CACHE.get(key)
     if cached is not None:
         return cached
@@ -583,8 +586,8 @@ def brain_icon_pixmap(size=18, tint=None, dpr=1.0):
     The brain is intentionally kept outside the functional icon table so it
     never replaces a button, card, or navigation glyph.
     """
-    tint, _role = resolve_tint(tint, "accent")
-    key = ('brain', int(size), tint, round(float(dpr), 2))
+    tint, role = resolve_tint(tint, "accent")
+    key = ('brain', int(size), tint, role or '', round(float(dpr), 2))
     cached = _ICON_PIXMAP_CACHE.get(key)
     if cached is not None:
         return cached
@@ -604,8 +607,8 @@ def brain_mask_pixmap(size=18, dpr=1.0):
 
 
 def brain_icon(tint=None, size=18):
-    tint, _role = resolve_tint(tint, "accent")
-    key = ('brain', int(size), tint)
+    tint_value, role = resolve_tint(tint, "accent")
+    key = ('brain', int(size), tint_value, role or '')
     cached = _ICON_CACHE.get(key)
     if cached is not None:
         return cached
@@ -619,7 +622,7 @@ def _icon_with_role(name, tint, size):
     key = ('icon', name, int(size), tint_value, role or '')
     cached = _ICON_CACHE.get(key)
     if cached is None:
-        cached = QIcon(icon_pixmap(name, size, tint_value))
+        cached = QIcon(icon_pixmap(name, size, tint))
         _ICON_CACHE[key] = cached
     _ICON_SPECS[cached.cacheKey()] = (
         'icon', name, int(size), role, tint_value)

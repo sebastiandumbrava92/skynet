@@ -98,8 +98,7 @@ class ShellChromeMixin:
         app = QApplication.instance()
         if app is not None:
             app.setWindowIcon(icon_value)
-        mark = getattr(self, "brain_mark", None)
-        if mark is not None:
+        for mark in self._brain_marks():
             mark.refresh_theme()
 
     def _brain_marks(self):
@@ -110,6 +109,10 @@ class ShellChromeMixin:
         empty_mark = getattr(page, "empty_chat_mark", None)
         if empty_mark is not None:
             yield empty_mark
+        dashboard = getattr(self.host, "dashboard_feature", None)
+        dashboard_mark = getattr(dashboard, "dashboard_empty_mark", None)
+        if dashboard_mark is not None:
+            yield dashboard_mark
 
     def _propagate_brain(self, method, *args):
         controller = getattr(self.host, "mirror_controller", None)

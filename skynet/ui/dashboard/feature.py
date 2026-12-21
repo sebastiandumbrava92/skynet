@@ -23,6 +23,7 @@ from skynet.domain.chat_data import (
 )
 from skynet.domain.injection import pick
 from skynet.settings import is_opencode_agent_provider
+from skynet.ui.dashboard.empty_mark import DashboardEmptyMark
 from skynet.ui.dashboard.history_card import (
     DashboardHistoryCard,
     DashboardItemDelegate,
@@ -36,7 +37,7 @@ from skynet.ui.ports.host_adapters import (
 )
 from skynet.ui.shared.theme import color as theme_color
 from skynet.ui.shared.theme import icon
-from skynet.ui.shared.widgets.components import label, theme_icon_label
+from skynet.ui.shared.widgets.components import label
 from skynet.ui.shared.widgets.conversation_list import ConversationList, ConversationPage
 from skynet.ui.shared.widgets.dashboard_cards import DashboardCards
 
@@ -206,21 +207,26 @@ class DashboardFeature:
     def _make_dashboard_empty(self, recent_layout):
         self.dashboard_empty = QFrame()
         self.dashboard_empty.setObjectName("emptyState")
-        self.dashboard_empty.setMinimumHeight(220)
+        self.dashboard_empty.setMinimumHeight(320)
         empty_layout = QVBoxLayout(self.dashboard_empty)
-        empty_layout.setContentsMargins(8, 18, 8, 18)
-        empty_layout.setSpacing(6)
-        empty_layout.addStretch(1)
-        empty_icon = theme_icon_label("message", 23, "accent", 1.5)
-        empty_icon.setObjectName("statIcon")
-        empty_icon.setFixedSize(50, 50)
-        empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
-        empty_title = label("No conversations this session", "sectionTitle")
-        empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_title)
-        empty_layout.addStretch(1)
+        empty_layout.setContentsMargins(8, 12, 8, 12)
+        empty_layout.setSpacing(0)
+        host = self._host
+        self.dashboard_empty_mark = DashboardEmptyMark(
+            self.dashboard_empty,
+            motion=getattr(host, "motion", None),
+            settings=self.settings,
+            settings_service=getattr(host, "settings_service", None),
+        )
+        empty_layout.addWidget(self.dashboard_empty_mark, 1)
         recent_layout.addWidget(self.dashboard_empty, 1)
+        shell = getattr(host, "shell_feature", None)
+        source_mark = getattr(shell, "brain_mark", None)
+        if source_mark is not None:
+            self.dashboard_empty_mark.set_activity_rate(
+                source_mark._input_rate,
+                active=source_mark._agents_active,
+            )
         self.dashboard_empty.hide()
 
     def _render_dashboard_chats(self, force=False):

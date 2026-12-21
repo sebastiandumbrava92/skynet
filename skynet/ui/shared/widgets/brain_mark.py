@@ -44,6 +44,10 @@ from skynet.ui.shared.theme import (
     color,
     is_dark_theme,
 )
+from skynet.ui.shared.widgets.brain_morph_frames import (
+    BRAIN_MORPH_FRAME_COUNT,
+    brain_morph_mask_pixmap,
+)
 
 BRAIN_STATES = ("idle", "active", "done", "error")
 _LEGACY_ACTIVE_STATES = frozenset(("thinking", "streaming", "tool"))
@@ -1985,6 +1989,10 @@ class BrainMarkSurface(QWidget):
             return True
 
     def _ticker_running(self):
+        if self._ticker is not None:
+            has_fn = getattr(self._ticker, "has", None)
+            if (callable(has_fn) and not has_fn(self)) or not self._ticker.is_active():
+                self._ticker = None
         return (
             self._ticker is not None
             or self._fallback_timer.isActive()
@@ -2000,9 +2008,9 @@ class BrainMarkSurface(QWidget):
         if not should_run:
             self._stop_ticker()
             return
-        if self._ticker is not None or self._fallback_timer.isActive():
+        if self._ticker_running():
             return
-        self._last_tick = None
+        self._last_tick = time.monotonic()
         ticker = getattr(self.motion, "ticker", None)
         if ticker is not None:
             self._ticker = ticker
@@ -2377,6 +2385,10 @@ class BrainMarkSurface(QWidget):
             QColor(color("accent_hover")).name(),
         )
 
+    def _quantum_accretion_pre_morphed(self, dispersion_layer):
+        del dispersion_layer
+        return False
+
     def _apply_warps(self, image, distortion, tint=None,
                      dispersion_layer="glyph"):
         """Compose the pointer quantum warp with the activity fisheye warp.
@@ -2395,6 +2407,8 @@ class BrainMarkSurface(QWidget):
                 image, tint,
                 dispersion_palette=palette,
                 dispersion_scale=dispersion_scale,
+                accretion_pre_morphed=self._quantum_accretion_pre_morphed(
+                    dispersion_layer),
             )
         return self._warp_fisheye(image, distortion)
 
@@ -3182,7 +3196,89 @@ class BrainMarkSurface(QWidget):
         painter.end()
 
 
-class BrainMark(BrainMarkSurface):
+_HOVER_MORPH_FORWARD_DURATION = 0.65
+_HOVER_MORPH_REVERSE_DURATION = 0.55
+
+
+class _HoverMorphMixin:
+    """Hover-driven brain-to-accretion-disk slideshow morph.
+
+    Shared by the compact sidebar mark and the large empty-state marks.  The
+    morph is a pure hover transition: it advances forward while the pointer
+    hovers the mark and eases back when the pointer leaves (or motion is
+    disabled).
+    """
+
+    def __init__(self, *args, **kwargs):
+        self._morph_progress = 0.0
+        super().__init__(*args, **kwargs)
+
+    def morph_progress(self):
+        """Return hover-morph progress in [0.0 (brain), 1.0 (accretion disk)]."""
+        return float(self._morph_progress)
+
+    def morph_frame_index(self):
+        """Return active hover-morph frame index in [0, BRAIN_MORPH_FRAME_COUNT - 1]."""
+        if not self._motion_enabled() or self._morph_progress <= 0.0:
+            return 0
+        return round(self._morph_progress * (BRAIN_MORPH_FRAME_COUNT - 1))
+
+    def _morph_hovered(self):
+        return bool(self._hover_enabled() and self._hovered)
+
+    def _should_animate(self):
+        if not self._motion_enabled():
+            return False
+        if super()._should_animate():
+            return True
+        hovered = self._morph_hovered()
+        if hovered and self._morph_progress < 1.0:
+            return True
+        return bool(not hovered and self._morph_progress > 0.0)
+
+    def _tick(self, dt):
+        super()._tick(dt)
+        if not self._motion_enabled():
+            self._morph_progress = 0.0
+            return
+        step_dt = max(0.0, float(dt))
+        if self._morph_hovered():
+            self._morph_progress = min(
+                1.0,
+                self._morph_progress + step_dt / _HOVER_MORPH_FORWARD_DURATION,
+            )
+        elif self._morph_progress > 0.0:
+            self._morph_progress = max(
+                0.0,
+                self._morph_progress - step_dt / _HOVER_MORPH_REVERSE_DURATION,
+            )
+
+    def _refresh_motion(self):
+        if not self._motion_enabled():
+            self._morph_progress = 0.0
+        super()._refresh_motion()
+
+    def _settle_rest(self):
+        super()._settle_rest()
+        if not self._morph_hovered():
+            self._morph_progress = 0.0
+
+    def _brain_mask(self, mark_size, render_dpr):
+        frame_idx = self.morph_frame_index()
+        if frame_idx <= 0:
+            return super()._brain_mask(mark_size, render_dpr)
+        return brain_morph_mask_pixmap(frame_idx, mark_size, render_dpr)
+
+    def _set_hover_state(self, hovered):
+        hovered = bool(hovered)
+        changed = hovered != self._hovered
+        self._hovered = hovered
+        self._sync_ticker()
+        if changed:
+            self.update()
+
+
+class BrainMark(_HoverMorphMixin, BrainMarkSurface):
     """Sidebar brain mark with theme-aware, token-driven motion."""
 
     clicked = Signal()
@@ -3208,19 +3304,64 @@ class BrainMark(BrainMarkSurface):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setMouseTracking(True)
 
     def sizeHint(self):
         return QSize(36, 36)
 
+    def _pointer_inside(self, event):
+        """Return whether a pointer event lies inside the widget rect.
+
+        ``None`` means the event carried no usable position; callers keep the
+        event's default hover meaning in that case.
+        """
+        position = getattr(event, "position", None)
+        if callable(position):
+            point = position()
+        else:
+            legacy = getattr(event, "pos", None)
+            if not callable(legacy):
+                return None
+            point = legacy()
+        try:
+            point = QPointF(point)
+        except TypeError:
+            return None
+        return QRectF(self.rect()).contains(point)
+
+    def event(self, event):
+        kind = event.type()
+        if kind == QEvent.Type.HoverEnter:
+            self._set_hover_state(True)
+        elif kind == QEvent.Type.HoverMove:
+            # HoverMove can arrive with a position just outside the widget
+            # while the pointer crosses an edge (notably the top edge).
+            # Treat it as a leave instead of re-arming hover, otherwise the
+            # reverse morph never runs and the next hover appears dead.
+            inside = self._pointer_inside(event)
+            self._set_hover_state(inside is not False)
+        elif kind == QEvent.Type.HoverLeave:
+            self._set_hover_state(False)
+        return super().event(event)
+
     def enterEvent(self, event):
-        self._hovered = True
-        self.update()
+        self._set_hover_state(True)
         super().enterEvent(event)
 
+    def mouseMoveEvent(self, event):
+        inside = self._pointer_inside(event)
+        if inside is not None:
+            self._set_hover_state(inside)
+        super().mouseMoveEvent(event)
+
     def leaveEvent(self, event):
-        self._hovered = False
-        self.update()
+        self._set_hover_state(False)
         super().leaveEvent(event)
+
+    def hideEvent(self, event):
+        self._hovered = False
+        self._morph_progress = 0.0
+        super().hideEvent(event)
 
     def mouseReleaseEvent(self, event):
         if (event.button() == Qt.MouseButton.LeftButton

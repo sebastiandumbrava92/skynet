@@ -192,18 +192,9 @@ _REWIND_MAX_DURATION = 9.0
 _ENERGY_STAGE_QUANTUM = 1
 _ENERGY_STAGE_GRAVITY = 2
 _ENERGY_STAGE_SINGULARITY = 3
-_ENERGY_STAGE_REBIRTH = 4
 _GRAVITY_PHASE_START = 13.6
 _SINGULARITY_PHASE_START = 20.6
 _SINGULARITY_FULL_TIME = 27.6
-# Energy IV: beyond the singularity.  Continued dwell past accretion
-# completion drives repeating white-hole rebirth cycles; each completed cycle
-# is counted and unwinds again in reverse through the white holes on release.
-_REBIRTH_START = 30.0
-_REBIRTH_CYCLE_DURATION = 6.0
-_REBIRTH_QUANTUM_BOOST = 0.35
-_REBIRTH_DISPERSION_BOOST = 0.30
-_REBIRTH_FLASH_DECAY = 1.6
 
 # Longer-term gravitational-pull / accretion phase.  The accretion phase has
 # the same number of energy scales as the orbital resonance ladder.  The first
@@ -285,13 +276,20 @@ _ENERGY_PUMP_CEILING = 2.15
 _ENERGY_DISPERSION_BASELINE = 0.82
 _ENERGY_DISPERSION_CEILING = 1.90
 
-# Warp map resolution cap (per side, in pixels).  Larger glyph buffers are
-# warped at this resolution and smoothly scaled back, keeping the frame budget
-# comfortable on HiDPI displays.
-WARP_WORK_MAX = 760
+# Warp work-buffer resolution cap (per side, in pixels).  Larger glyph
+# buffers are warped at this resolution and smoothly scaled back.  Capping at
+# 448 trades some edge/fringe softness on the large New chat mark for a
+# noticeably smaller remap/composite footprint, especially on HiDPI displays.
+WARP_WORK_MAX = 448
+# Render-time spectral dispersion toggle.  When False the glyph is resampled
+# through the base coordinate map only: the chromatic band-alpha remaps and
+# dispersion compositor are skipped.  Set True to restore the full prismatic
+# fringe pipeline; the supporting maps and compositors remain intact.
+SPECTRAL_DISPERSION_ENABLED = False
 # The curvature field is smooth, so the coordinate map is evaluated on a
 # smaller lattice and bilinearly upsampled before resampling the glyph.
-WARP_MAP_RES = 128
+# Lowered to 96 for speed; raise back to 128 to restore finer ripple detail.
+WARP_MAP_RES = 96
 # Pure-NumPy fallback work cap (smaller to stay within the 30 fps budget when
 # OpenCV is not installed; chromatic resampling touches three maps).
 WARP_NUMPY_WORK_MAX = 256
@@ -318,12 +316,90 @@ _DRAG_TAU = 0.85
 
 
 
-def _smoothstep_array(start, end, value):
-    t = np.clip((value - start) / (end - start), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
+def _smoothstep_array(start, end, value, out=None):
+    t = np.subtract(value, start, out=out)
+    t /= (end - start)
+    np.clip(t, 0.0, 1.0, out=t)
+    result = t * t
+    t *= -2.0
+    t += 3.0
+    result *= t
+    return result
 
 
-def _stabilize_coordinate_map(src_x, src_y, mres):
+_COARSE_LATTICE_CACHE = {}
+_COARSE_LATTICE_LIMIT = 8
+
+
+def _coarse_lattice(mres):
+    """Return cached sampling geometry for an ``mres`` coordinate lattice.
+
+    The warp map is evaluated on the same grid every frame; precomputing the
+    lattice coordinates, bilinear indices and interpolation weights avoids
+    rebuilding them for every paint tick.
+    """
+    mres = int(mres)
+    cached = _COARSE_LATTICE_CACHE.get(mres)
+    if cached is not None:
+        return cached
+    step = 2.0 / mres
+    q1 = -1.0 + (np.arange(mres, dtype=np.float32) + 0.5) * step
+    qx_1d = (q1 * BUFFER_WORLD_HALF).astype(np.float32)
+    # Keep the axes as row/column views so geometry and wavefront fields
+    # only allocate full 2-D arrays where x and y actually combine.
+    qx = qx_1d[None, :]
+    qy = qx_1d[:, None]
+
+    gx = np.clip((qx + 1.0) * 0.5 * GRID_N - 0.5, 0.0, GRID_N - 1.0)
+    gy = np.clip((qy + 1.0) * 0.5 * GRID_N - 0.5, 0.0, GRID_N - 1.0)
+    gx = np.broadcast_to(gx, (mres, mres))
+    gy = np.broadcast_to(gy, (mres, mres))
+    ix0 = np.floor(gx).astype(np.int32)
+    iy0 = np.floor(gy).astype(np.int32)
+    ix1 = np.minimum(ix0 + 1, GRID_N - 1)
+    iy1 = np.minimum(iy0 + 1, GRID_N - 1)
+    tx = (gx - ix0).astype(np.float32)
+    ty = (gy - iy0).astype(np.float32)
+    w00 = ((1.0 - tx) * (1.0 - ty)).ravel()
+    w10 = (tx * (1.0 - ty)).ravel()
+    w01 = ((1.0 - tx) * ty).ravel()
+    w11 = (tx * ty).ravel()
+    idx00 = (iy0 * GRID_N + ix0).ravel()
+    idx10 = (iy0 * GRID_N + ix1).ravel()
+    idx01 = (iy1 * GRID_N + ix0).ravel()
+    idx11 = (iy1 * GRID_N + ix1).ravel()
+    sample_x = np.ascontiguousarray(gx, dtype=np.float32)
+    sample_y = np.ascontiguousarray(gy, dtype=np.float32)
+    unit = (np.arange(mres, dtype=np.float32) + np.float32(0.5)) / np.float32(mres)
+    result = (
+        qx, qy, idx00, idx10, idx01, idx11, w00, w10, w01, w11,
+        sample_x, sample_y, unit,
+    )
+    if len(_COARSE_LATTICE_CACHE) >= _COARSE_LATTICE_LIMIT:
+        _COARSE_LATTICE_CACHE.clear()
+    _COARSE_LATTICE_CACHE[mres] = result
+    return result
+
+
+def _gradient_axis_x(values, spacing):
+    out = np.empty_like(values)
+    out[:, 0] = values[:, 1] - values[:, 0]
+    out[:, -1] = values[:, -1] - values[:, -2]
+    out[:, 1:-1] = (values[:, 2:] - values[:, :-2]) * np.float32(0.5)
+    out *= spacing
+    return out
+
+
+def _gradient_axis_y(values, spacing):
+    out = np.empty_like(values)
+    out[0, :] = values[1, :] - values[0, :]
+    out[-1, :] = values[-1, :] - values[-2, :]
+    out[1:-1, :] = (values[2:, :] - values[:-2, :]) * np.float32(0.5)
+    out *= spacing
+    return out
+
+
+def _stabilize_coordinate_map(src_x, src_y, mres, unit=None):
     """Bound ``src_x``/``src_y`` so the resampling map never folds over.
 
     Overlapping wavefront pulses, Bohmian shear, and curvature can combine to
@@ -338,35 +414,47 @@ def _stabilize_coordinate_map(src_x, src_y, mres):
     mres = int(mres)
     if mres < 3:
         return src_x, src_y, 1.0
-    q = (
-        (np.arange(mres, dtype=np.float32) + np.float32(0.5))
-        / np.float32(mres)
-    )
+    if unit is None:
+        q = (
+            (np.arange(mres, dtype=np.float32) + np.float32(0.5))
+            / np.float32(mres)
+        )
+    else:
+        q = unit
     qx = q[None, :]
     qy = q[:, None]
     dx = src_x - qx
     dy = src_y - qy
     spacing = np.float32(mres)
-    dxx = np.gradient(dx, axis=1) * spacing
-    dxy = np.gradient(dx, axis=0) * spacing
-    dyx = np.gradient(dy, axis=1) * spacing
-    dyy = np.gradient(dy, axis=0) * spacing
+    dxx = _gradient_axis_x(dx, spacing)
+    dxy = _gradient_axis_y(dx, spacing)
+    dyx = _gradient_axis_x(dy, spacing)
+    dyy = _gradient_axis_y(dy, spacing)
     trace = dxx + dyy
     det_j = dxx * dyy - dxy * dyx
 
-    def valid(scale):
-        det = 1.0 + scale * trace + (scale * scale) * det_j
-        return bool(
+    det = 1.0 + trace + det_j
+    if bool(
             np.all(det >= WARP_JACOBIAN_MIN)
-            and np.all(det <= WARP_JACOBIAN_MAX)
-        )
-
-    if valid(1.0):
+            and np.all(det <= WARP_JACOBIAN_MAX)):
         return (
             np.ascontiguousarray(src_x, dtype=np.float32),
             np.ascontiguousarray(src_y, dtype=np.float32),
             1.0,
         )
+    scratch = np.empty_like(trace)
+    term = np.empty_like(trace)
+
+    def valid(scale):
+        np.multiply(trace, scale, out=scratch)
+        np.add(scratch, 1.0, out=scratch)
+        np.multiply(det_j, scale * scale, out=term)
+        np.add(scratch, term, out=scratch)
+        return bool(
+            float(scratch.min()) >= WARP_JACOBIAN_MIN
+            and float(scratch.max()) <= WARP_JACOBIAN_MAX
+        )
+
     low = 0.0
     high = 1.0
     for _ in range(10):
@@ -498,8 +586,6 @@ class QuantumHoverWarp:
         self._rewind_duration = 0.0
         self._rewind_dwell_start = 0.0
         self._rewind_charge_start = 0.0
-        self._rebirth_prev_elapsed = 0.0
-        self._rebirth_flash = 0.0
         self._disk_tilt = _ACCRETION_TILT_BASE
         self._disk_roll = 0.0
         self._disk_beam = 0.0
@@ -619,8 +705,6 @@ class QuantumHoverWarp:
         """
         if not self.available:
             return 0
-        if self.rebirth_active:
-            return _ENERGY_STAGE_REBIRTH
         scale = (
             _ACCRETION_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
         if self._singularity_level > 0.001:
@@ -733,9 +817,7 @@ class QuantumHoverWarp:
                 0.16 * resonance + 0.10 * resonance_flash
                 + 0.12 * separation)
             + 0.45 * accretion + 0.25 * accretion_flash
-            + 0.32 * singularity
-            + 0.35 * self.rebirth_level
-            + 0.20 * self._rebirth_flash)
+            + 0.32 * singularity)
         return max(0.0, min(1.0, self.hw * level * beat))
 
     @property
@@ -883,8 +965,6 @@ class QuantumHoverWarp:
         self._rewind_duration = 0.0
         self._rewind_dwell_start = 0.0
         self._rewind_charge_start = 0.0
-        self._rebirth_prev_elapsed = 0.0
-        self._rebirth_flash = 0.0
         self._disk_tilt = _ACCRETION_TILT_BASE
         self._disk_roll = 0.0
         self._disk_beam = 0.0
@@ -949,8 +1029,6 @@ class QuantumHoverWarp:
         self._rewind_duration = 0.0
         self._rewind_dwell_start = 0.0
         self._rewind_charge_start = 0.0
-        self._rebirth_prev_elapsed = 0.0
-        self._rebirth_flash = 0.0
         self._disk_tilt = _ACCRETION_TILT_BASE
         self._disk_roll = 0.0
         self._disk_beam = 0.0
@@ -1048,8 +1126,6 @@ class QuantumHoverWarp:
         self._rewind_duration = 0.0
         self._rewind_dwell_start = 0.0
         self._rewind_charge_start = 0.0
-        self._rebirth_prev_elapsed = 0.0
-        self._rebirth_flash = 0.0
         self._dwell_time = 0.0
         self._interaction_time = 0.0
         self.charge = 0.0
@@ -1058,79 +1134,6 @@ class QuantumHoverWarp:
         self._accretion_collapse = False
         self._separation_collapse = False
         self._singularity_collapse = False
-
-    def _rebirth_state_for_dwell(self, dwell):
-        scale = (
-            _ACCRETION_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-        start = _REBIRTH_START * scale
-        cycle = _REBIRTH_CYCLE_DURATION * scale
-        elapsed = max(0.0, float(dwell) - start)
-        if elapsed <= 1e-9 or cycle <= 1e-9:
-            return 0.0, 0.0, 0.0, 0.0
-        count = int(elapsed // cycle)
-        phase = (elapsed % cycle) / cycle
-        level = math.sin(math.pi * phase) ** 2
-        return float(count), phase, level, elapsed
-
-    @property
-    def rebirth_count(self):
-        dwell = (
-            self._virtual_dwell() if self._rewinding
-            else self._dwell_time)
-        return int(self._rebirth_state_for_dwell(dwell)[0])
-
-    @property
-    def rebirth_phase(self):
-        dwell = (
-            self._virtual_dwell() if self._rewinding
-            else self._dwell_time)
-        return self._rebirth_state_for_dwell(dwell)[1]
-
-    @property
-    def rebirth_level(self):
-        dwell = (
-            self._virtual_dwell() if self._rewinding
-            else self._dwell_time)
-        return self._rebirth_state_for_dwell(dwell)[2]
-
-    @property
-    def rebirth_active(self):
-        dwell = (
-            self._virtual_dwell() if self._rewinding
-            else self._dwell_time)
-        _count, _phase, _level, elapsed = self._rebirth_state_for_dwell(dwell)
-        return elapsed > 1e-4
-
-    def _advance_rebirth(self, active, dt):
-        scale = (
-            _ACCRETION_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
-        start = _REBIRTH_START * scale
-        cycle = _REBIRTH_CYCLE_DURATION * scale
-        if active:
-            dwell = self._dwell_time
-        elif self._rewinding:
-            dwell = self._virtual_dwell()
-        else:
-            dwell = self._dwell_time
-        elapsed = max(0.0, dwell - start)
-        if (active or self._rewinding) and cycle > 1e-6:
-            half = cycle * 0.5
-            previous = self._rebirth_prev_elapsed
-            before = math.floor((previous + half) / cycle)
-            after = math.floor((elapsed + half) / cycle)
-            if before != after:
-                crossings = abs(after - before)
-                for _ in range(crossings):
-                    strength = min(
-                        2.4, 1.45 + 0.12 * min(6, self.rebirth_count))
-                    self._emit_pulse(strength, origin=(0.0, 0.0))
-                    self._rebirth_flash = 1.0
-            self._rebirth_prev_elapsed = elapsed
-        elif not self._rewinding:
-            self._rebirth_prev_elapsed = elapsed
-        self._rebirth_flash *= math.exp(-dt * _REBIRTH_FLASH_DECAY)
-        if self._rebirth_flash < 0.001:
-            self._rebirth_flash = 0.0
 
     def _advance_charge(self, active, speed, dt):
         if active:
@@ -1249,15 +1252,27 @@ class QuantumHoverWarp:
         self._advance_accretion(active, dt)
         self._advance_separation(active, dt)
         self._advance_singularity(active, dt)
-        self._advance_rebirth(active, dt)
         self._finish_rewind_frame()
         self._was_active = active
 
         if active or self.hw > 0.001:
             self._sim_acc += dt
             steps = 0
+            # The potential and pump envelope are constant for every substep
+            # of one tick; prepare them once instead of recomputing full-grid
+            # exponentials on each of the (up to ten) solver steps.
+            half_phase = None
+            pump_amp_g = None
+            if self._sim_acc >= DT:
+                half_phase = self._step_half_phase(
+                    self._well_x, self._well_y, self.hw)
+                if active and self.hw > 0.02:
+                    pump_amp_g = self._pump_amp_g(
+                        self._well_x, self._well_y, active, self.hw, speed)
             while self._sim_acc >= DT and steps < MAX_STEPS_PER_TICK:
-                self._step(self._well_x, self._well_y, active, self.hw)
+                self._step(
+                    self._well_x, self._well_y, active, self.hw,
+                    half_phase=half_phase, pump_amp_g=pump_amp_g)
                 self._sim_acc -= DT
                 self._sim_time += DT
                 steps += 1
@@ -1739,26 +1754,64 @@ class QuantumHoverWarp:
         if len(self._pulses) > _PULSE_MAX:
             del self._pulses[0:len(self._pulses) - _PULSE_MAX]
 
-    def _step(self, wx, wy, active, hw):
+    def _step_half_phase(self, wx, wy, hw):
         v_map = self._potential(wx, wy, hw)
-        half_phase = np.exp(-1j * v_map * (DT * 0.5))
+        return np.exp(-1j * v_map * (DT * 0.5))
+
+    def _pump_amp_g(self, wx, wy, active, hw, speed):
+        """Return the constant pump amplitude * Gaussian envelope or None."""
+        if not (active and hw > 0.02):
+            return None
+        sigma = _PUMP_SIGMA
+        amp = _PUMP_RATE * hw * DT / (sigma * math.sqrt(math.pi))
+        pump_gain = (
+            _ENERGY_PUMP_BASELINE
+            + (_ENERGY_PUMP_CEILING - _ENERGY_PUMP_BASELINE)
+            * self.charge)
+        amp *= (
+            pump_gain
+            + 0.45 * min(1.0, speed * 0.40)
+            + _ACCEL_PUMP_BOOST * self._accel_strength)
+        if amp <= 1e-9:
+            return None
+        dx = self._x - wx
+        dy = self._y - wy
+        g = np.exp(-(dx * dx + dy * dy) / (2.0 * sigma * sigma))
+        return amp * g
+
+    def _step(self, wx, wy, active, hw, half_phase=None, pump_amp_g=None):
+        if half_phase is None:
+            half_phase = self._step_half_phase(wx, wy, hw)
         psi = self._psi * half_phase
-        psi = np.fft.ifft2(np.fft.fft2(psi) * self._kinetic_phase)
+        cv2 = _get_cv2()
+        if cv2 is not None:
+            # OpenCV's batched double-precision DFT is much faster than
+            # NumPy's pocketfft for the 64x64 split-step solver while
+            # matching its float64 result.
+            grid = np.ascontiguousarray(psi).view(np.float64).reshape(
+                GRID_N, GRID_N, 2)
+            spectrum = cv2.dft(grid, flags=cv2.DFT_COMPLEX_OUTPUT)
+            spec_complex = spectrum.view(np.complex128).reshape(
+                GRID_N, GRID_N)
+            spec_complex *= self._kinetic_phase
+            transformed = cv2.dft(
+                spectrum,
+                flags=(cv2.DFT_INVERSE | cv2.DFT_SCALE
+                       | cv2.DFT_COMPLEX_OUTPUT))
+            psi = transformed.view(np.complex128).reshape(
+                GRID_N, GRID_N)
+        else:
+            spectrum = np.fft.fft2(psi)
+            spectrum *= self._kinetic_phase
+            psi = np.fft.ifft2(spectrum)
         psi *= half_phase
-        self.unitary_norm = float(np.sum(np.abs(psi) ** 2) * (_H * _H))
+        self.unitary_norm = float(np.vdot(psi, psi).real * (_H * _H))
         if active and hw > 0.02:
-            sigma = _PUMP_SIGMA
-            speed = math.hypot(self._well_vx, self._well_vy)
-            amp = _PUMP_RATE * hw * DT / (sigma * math.sqrt(math.pi))
-            pump_gain = (
-                _ENERGY_PUMP_BASELINE
-                + (_ENERGY_PUMP_CEILING - _ENERGY_PUMP_BASELINE)
-                * self.charge)
-            amp *= (
-                pump_gain
-                + 0.45 * min(1.0, speed * 0.40)
-                + _ACCEL_PUMP_BOOST * self._accel_strength)
-            if amp > 1e-9:
+            if pump_amp_g is None:
+                speed = math.hypot(self._well_vx, self._well_vy)
+                pump_amp_g = self._pump_amp_g(
+                    wx, wy, active, hw, speed)
+            if pump_amp_g is not None:
                 direction = self._sim_time * 0.62 + 0.7
                 kx = 2.0 * math.cos(direction)
                 ky = 2.0 * math.sin(direction)
@@ -1768,11 +1821,14 @@ class QuantumHoverWarp:
                     self._well_vy * _MOMENTUM_GAIN)
                 kx += _ACCEL_MOMENTUM_MAX * self._accel_x
                 ky += _ACCEL_MOMENTUM_MAX * self._accel_y
-                dx = self._x - wx
-                dy = self._y - wy
-                g = np.exp(-(dx * dx + dy * dy) / (2.0 * sigma * sigma))
-                psi = psi + amp * g * np.exp(1j * (kx * dx + ky * dy))
-        norm = float(np.sum(np.abs(psi) ** 2) * (_H * _H))
+                # The pump plane wave factors into separable x and y phases,
+                # avoiding a full-grid complex exponential on every step.
+                phase_x = np.exp(1j * (kx * (self._x - wx)))
+                phase_y = np.exp(1j * (ky * (self._y - wy)))
+                pump = np.multiply(phase_y, phase_x)
+                pump *= pump_amp_g
+                psi += pump
+        norm = float(np.vdot(psi, psi).real * (_H * _H))
         if norm > 1e-30:
             psi = psi * math.sqrt(1.0 / norm)
         self._psi = psi
@@ -1905,37 +1961,45 @@ class QuantumHoverWarp:
         base = maps.get("base")
         dispersion = maps.get("dispersion")
         if base is None or dispersion is None:
-            step = 2.0 / mres
-            q1 = -1.0 + (np.arange(mres, dtype=np.float32) + 0.5) * step
-            qx_1d = (q1 * BUFFER_WORLD_HALF).astype(np.float32)
-            qx = np.broadcast_to(qx_1d[None, :], (mres, mres))
-            qy = np.broadcast_to(qx_1d[:, None], (mres, mres)).copy()
-
-            # sample the 64x64 field bilinearly at the coarse lattice
-            gx = np.clip((qx + 1.0) * 0.5 * GRID_N - 0.5, 0.0, GRID_N - 1.0)
-            gy = np.clip((qy + 1.0) * 0.5 * GRID_N - 0.5, 0.0, GRID_N - 1.0)
-            ix0 = np.floor(gx).astype(np.int32)
-            iy0 = np.floor(gy).astype(np.int32)
-            ix1 = np.minimum(ix0 + 1, GRID_N - 1)
-            iy1 = np.minimum(iy0 + 1, GRID_N - 1)
-            tx = (gx - ix0).astype(np.float32)
-            ty = (gy - iy0).astype(np.float32)
-            w00 = (1.0 - tx) * (1.0 - ty)
-            w10 = tx * (1.0 - ty)
-            w01 = (1.0 - tx) * ty
-            w11 = tx * ty
+            (
+                qx, qy, idx00, idx10, idx01, idx11,
+                w00, w10, w01, w11, sample_x, sample_y, unit,
+            ) = _coarse_lattice(mres)
 
             def bilinear(values, scaling=1.0):
-                v00 = values[iy0, ix0]
-                v10 = values[iy0, ix1]
-                v01 = values[iy1, ix0]
-                v11 = values[iy1, ix1]
+                flat = values.ravel()
+                v00 = flat.take(idx00)
+                v10 = flat.take(idx10)
+                v01 = flat.take(idx01)
+                v11 = flat.take(idx11)
                 if scaling != 1.0:
                     v00 = v00 * scaling
                     v10 = v10 * scaling
                     v01 = v01 * scaling
                     v11 = v11 * scaling
-                return v00 * w00 + v10 * w10 + v01 * w01 + v11 * w11
+                return (
+                    v00 * w00 + v10 * w10 + v01 * w01 + v11 * w11
+                ).reshape(mres, mres)
+
+            cv2 = _get_cv2()
+            if cv2 is not None:
+                sampled = cv2.remap(
+                    cv2.merge((
+                        self._rho_s.astype(np.float32),
+                        self._curvature_s,
+                        self._flow_x_sat,
+                        self._flow_y_sat,
+                    )),
+                    sample_x, sample_y, cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+                dens, curv, flow_x, flow_y = cv2.split(sampled)
+                dens *= np.float32(4.0)
+            else:
+                dens = bilinear(self._rho_s, 4.0)
+                curv = bilinear(self._curvature_s)
+                flow_x = bilinear(self._flow_x_sat)
+                flow_y = bilinear(self._flow_y_sat)
 
             hw = float(self.hw)
             scale = self._scale
@@ -1947,8 +2011,7 @@ class QuantumHoverWarp:
                 + _ACCRETION_QUANTUM_BOOST
                 * self._accretion_level * self._accretion_level
                 + _SEPARATION_QUANTUM_BOOST * self._separation_level
-                + _SINGULARITY_QUANTUM_BOOST * self._singularity_level
-                + _REBIRTH_QUANTUM_BOOST * self.rebirth_level)
+                + _SINGULARITY_QUANTUM_BOOST * self._singularity_level)
             power = WARP_POWER * scale * hw * intensity
             radius = WARP_RADIUS
             quantum = QUANTUM_COUPLING * scale * intensity
@@ -1969,40 +2032,51 @@ class QuantumHoverWarp:
                 _MOTION_WAKE * self._motion_strength * hw * intensity)
             lens_x = rc_x + self._motion_dir_x * wake_offset
             lens_y = rc_y + self._motion_dir_y * wake_offset
-            u = np.sqrt(lens_x * lens_x + lens_y * lens_y) / radius
-            shoulder = 1.0 - _smoothstep_array(0.58, 1.0, u)
-            env = 1.0 - _smoothstep_array(0.78, 1.08, u)
+            u = lens_x * lens_x + lens_y * lens_y
+            np.sqrt(u, out=u)
+            u /= radius
+            scratch = np.empty((mres, mres), dtype=np.float32)
+            shoulder = _smoothstep_array(0.58, 1.0, u, out=scratch)
+            np.subtract(1.0, shoulder, out=shoulder)
+            env = _smoothstep_array(0.78, 1.08, u, out=scratch)
+            np.subtract(1.0, env, out=env)
 
-            dens = bilinear(self._rho_s, 4.0)
-            qm = np.clip(dens - 1.0, -1.0, 9.0)
-            curv = bilinear(self._curvature_s)
-            k = np.clip(
-                power * shoulder
-                + quantum * DENSITY_COUPLING * qm * env * hw * dens_boost
-                - CURVATURE_COUPLING * scale * intensity * hw * curv * env
-                * curv_boost,
-                WARP_GAIN_MIN, WARP_GAIN_MAX,
-            )
+            dens -= 1.0
+            np.clip(dens, -1.0, 9.0, out=dens)
+            k = power * shoulder
+            dens *= quantum * DENSITY_COUPLING
+            dens *= env
+            dens *= hw
+            dens *= dens_boost
+            k += dens
+            curv *= CURVATURE_COUPLING * scale * intensity * hw
+            curv *= env
+            curv *= curv_boost
+            k -= curv
+            np.clip(k, WARP_GAIN_MIN, WARP_GAIN_MAX, out=k)
 
-            ang = np.clip(
-                twist_gain * float(self.twist_signal) * 0.78 * env * hw,
-                -WARP_TWIST_MAX, WARP_TWIST_MAX,
-            )
+            ang = np.multiply(
+                env, twist_gain * float(self.twist_signal) * 0.78 * hw,
+                out=scratch)
+            np.clip(ang, -WARP_TWIST_MAX, WARP_TWIST_MAX, out=ang)
             ca = np.cos(ang)
             sa = np.sin(ang)
             rot_x = ca * rc_x - sa * rc_y
             rot_y = sa * rc_x + ca * rc_y
-            flow_x = bilinear(self._flow_x_sat)
-            flow_y = bilinear(self._flow_y_sat)
-            stay = 1.0 - k
-            src_x = (
-                float(self.center_x) + rot_x * stay
-                - flow_x * shear_gain * env
-            )
-            src_y = (
-                float(self.center_y) + rot_y * stay
-                - flow_y * shear_gain * env
-            )
+            np.subtract(1.0, k, out=k)
+            stay = k
+            rot_x *= stay
+            rot_x += float(self.center_x)
+            flow_x *= shear_gain
+            flow_x *= env
+            rot_x -= flow_x
+            rot_y *= stay
+            rot_y += float(self.center_y)
+            flow_y *= shear_gain
+            flow_y *= env
+            rot_y -= flow_y
+            src_x = rot_x
+            src_y = rot_y
 
             # First-order gesture: velocity stretches the lens into a
             # directional wake and drags it slightly behind the pointer.
@@ -2042,19 +2116,30 @@ class QuantumHoverWarp:
             # Directional pulses are beamed along the gesture vector.
             pulse_amp = _PULSE_DISPLACEMENT * hw * scale * intensity
             if pulse_amp > 1e-5:
+                scratch = np.empty((mres, mres), dtype=np.float32)
                 for (px, py, born, strength,
                      pdir_x, pdir_y, pbias) in self._pulses:
                     age = self._sim_time - born
                     if age <= 0.0 or age >= _PULSE_LIFE:
                         continue
+                    fade = 1.0 - age / _PULSE_LIFE
+                    fade = (
+                        fade * fade * math.exp(-age * _PULSE_DECAY)
+                        * float(strength)
+                    )
+                    if fade <= 1e-4:
+                        continue
                     front = _PULSE_SPEED * age
                     width = _PULSE_WIDTH * (1.0 + 0.45 * age)
                     dxp = qx - float(px)
                     dyp = qy - float(py)
-                    r = np.sqrt(dxp * dxp + dyp * dyp)
-                    inv_r = 1.0 / np.maximum(r, 1e-3)
+                    r = dxp * dxp + dyp * dyp
+                    np.sqrt(r, out=r)
+                    inv_r = np.maximum(r, np.float32(1e-3))
+                    np.reciprocal(inv_r, out=inv_r)
                     if pbias > 1e-4:
-                        proj = (dxp * pdir_x + dyp * pdir_y) * inv_r
+                        proj = dxp * pdir_x + dyp * pdir_y
+                        proj *= inv_r
                         beam_shift = (
                             _PULSE_BEAM_SHIFT * pbias
                             * (1.0 - math.exp(-age * 4.0)))
@@ -2064,28 +2149,35 @@ class QuantumHoverWarp:
                     else:
                         effective_front = front
                         amplitude = 1.0
-                    rel = (r - effective_front) / width
-                    envelope = np.exp(-rel * rel)
-                    carrier = np.sin((r - front) * _PULSE_WAVENUMBER)
-                    fade = 1.0 - age / _PULSE_LIFE
-                    fade = (
-                        fade * fade * math.exp(-age * _PULSE_DECAY)
-                        * float(strength)
-                    )
-                    if fade <= 1e-4:
-                        continue
-                    wave = (
-                        pulse_amp * fade * amplitude
-                        * envelope * carrier * inv_r)
-                    src_x = src_x + dxp * wave
-                    src_y = src_y + dyp * wave
+                    rel = r - effective_front
+                    np.divide(rel, width, out=rel)
+                    np.square(rel, out=rel)
+                    np.negative(rel, out=rel)
+                    np.exp(rel, out=rel)
+                    carrier = np.subtract(r, front, out=scratch)
+                    carrier *= _PULSE_WAVENUMBER
+                    np.sin(carrier, out=carrier)
+                    envelope = rel
+                    if pbias > 1e-4:
+                        wave = amplitude
+                        wave *= pulse_amp * fade
+                        wave *= envelope
+                    else:
+                        wave = envelope
+                        wave *= pulse_amp * fade
+                    wave *= carrier
+                    wave *= inv_r
+                    np.multiply(dxp, wave, out=scratch)
+                    src_x = src_x + scratch
+                    np.multiply(dyp, wave, out=scratch)
+                    src_y = src_y + scratch
 
             # world -> normalized buffer coordinate (0 .. 1)
             inv_half = 0.5 / BUFFER_WORLD_HALF
             unit_x = src_x * inv_half + 0.5
             unit_y = src_y * inv_half + 0.5
             unit_x, unit_y, self._map_fold_scale = _stabilize_coordinate_map(
-                unit_x, unit_y, mres)
+                unit_x, unit_y, mres, unit)
             base = (unit_x, unit_y)
             # Dispersion shifts each band as a fraction of the local warp
             # displacement, keeping spectral bands coherent and local.
@@ -2095,8 +2187,7 @@ class QuantumHoverWarp:
                    - _ENERGY_DISPERSION_BASELINE) * self.charge
                 + 0.45 * self._accretion_level
                 + 0.20 * self._separation_level
-                + _SINGULARITY_DISPERSION_BOOST * self._singularity_level
-                + _REBIRTH_DISPERSION_BOOST * self.rebirth_level)
+                + _SINGULARITY_DISPERSION_BOOST * self._singularity_level)
             dispersion_gain = (
                 CHROMATIC_SPREAD * scale * dispersion_energy * inv_half)
             dispersion_x = src_x - qx
@@ -2141,32 +2232,36 @@ class QuantumHoverWarp:
         return result
 
     def warp(self, source, accent=None, *, dispersion_palette=None,
-             dispersion_scale=1.0):
+             dispersion_scale=1.0, accretion_pre_morphed=False):
         """Return ``source`` resampled through the current quantum warp."""
         if not self.available or source is None or source.isNull():
             return source
         accretion_active = (
-            self._accretion_level > 0.001
+            not accretion_pre_morphed
+            and self._accretion_level > 0.001
             and accretion_glyph_retention(self._accretion_level) < 0.998)
-        separation_active = self._separation_level > 0.001
-        singularity_active = self._singularity_level > 0.001
-        rebirth_level = self.rebirth_level
+        separation_level = self._separation_level
+        if accretion_pre_morphed and self._accretion_level > 0.001:
+            # Smoothly hand off Energy I orbital separation into the real
+            # vector morph so the accretion-disk geometry stays crisp.
+            separation_level *= max(0.0, 1.0 - self._accretion_level)
+        separation_active = separation_level > 0.001
+        singularity_active = (
+            not accretion_pre_morphed and self._singularity_level > 0.001)
         if (self.hw <= WARP_SNAP and not accretion_active
-                and not separation_active and not singularity_active
-                and rebirth_level <= 0.001):
+                and not separation_active and not singularity_active):
             return source
-        if (accretion_active or separation_active or singularity_active
-                or rebirth_level > 0.001):
+        if (accretion_active or separation_active or singularity_active):
             # Always warp the same glyph pixels through one unified geometry
             # field: quantum separation pinches the geometry, gravity pulls
-            # it onto the disk anchors, the singularity lens condenses it,
-            # and white-hole rebirth relaxes the same field back outward.
+            # it onto the disk anchors, and the singularity lens condenses it.
             source = warp_glyph_geometry(
                 source,
-                accretion_level=self._accretion_level,
-                separation_level=self._separation_level,
-                singularity_level=self._singularity_level,
-                rebirth_level=rebirth_level)
+                accretion_level=(
+                    0.0 if accretion_pre_morphed else self._accretion_level),
+                separation_level=separation_level,
+                singularity_level=(
+                    0.0 if accretion_pre_morphed else self._singularity_level))
         if accent is not None:
             self.set_accent(accent)
         if dispersion_palette is not None:
@@ -2196,7 +2291,6 @@ def _target_image_from_bgra(array):
     height, width = array.shape[:2]
     image = QImage(
         width, height, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(Qt.GlobalColor.transparent)
     dst = np.frombuffer(
         image.bits(), dtype=np.uint8, count=width * height * 4,
     ).reshape(height, width, 4)
@@ -2204,7 +2298,15 @@ def _target_image_from_bgra(array):
     return image
 
 
-def _compose_dispersion_cv2(base, band_alphas, field, cv2):
+def _transparent_image(width, height):
+    image = QImage(
+        width, height, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    return image
+
+
+def _compose_dispersion_cv2(base, band_alphas, field, cv2,
+                            as_image=False):
     """Fast planar OpenCV compositor for theme-tinted dispersion."""
     if base is None or base.ndim != 3 or base.shape[2] != 4:
         return base
@@ -2212,6 +2314,56 @@ def _compose_dispersion_cv2(base, band_alphas, field, cv2):
     anchor = field._dispersion_anchor
     if luts is None or anchor is None:
         return base
+    height, width = base.shape[:2]
+    # The glyph occupies a compact area in the centre of its larger warp
+    # buffer.  Restrict the float compositing pass to the non-empty support
+    # of the alpha and spectral-band maps; the transparent surround stays
+    # exactly zero.
+    p0 = band_alphas[0] if band_alphas[0] is not None else base[..., 3]
+    p2 = band_alphas[2] if band_alphas[2] is not None else base[..., 3]
+    active = base[..., 3] != 0
+    active |= p0 != 0
+    active |= p2 != 0
+    row_mask = active.any(axis=1)
+    col_mask = active.any(axis=0)
+    if not row_mask.any() or not col_mask.any():
+        if as_image:
+            return _transparent_image(width, height)
+        return np.zeros_like(base)
+    rows = np.flatnonzero(row_mask)
+    cols = np.flatnonzero(col_mask)
+    r0, r1 = int(rows[0]), int(rows[-1]) + 1
+    c0, c1 = int(cols[0]), int(cols[-1]) + 1
+    if r0 == 0 and r1 == height and c0 == 0 and c1 == width:
+        region = _compose_dispersion_cv2_region(
+            base, band_alphas, field, cv2)
+        if as_image:
+            return _target_image_from_bgra(region)
+        return region
+    crop_base = np.ascontiguousarray(base[r0:r1, c0:c1])
+    crop_bands = [None] * len(band_alphas)
+    for index in (0, 2):
+        band = band_alphas[index]
+        if band is not None:
+            crop_bands[index] = np.ascontiguousarray(band[r0:r1, c0:c1])
+    region = _compose_dispersion_cv2_region(
+        crop_base, crop_bands, field, cv2)
+    if as_image:
+        image = _transparent_image(width, height)
+        dst = np.frombuffer(
+            image.bits(), dtype=np.uint8, count=width * height * 4,
+        ).reshape(height, width, 4)
+        dst[r0:r1, c0:c1] = region
+        return image
+    out = np.zeros_like(base)
+    out[r0:r1, c0:c1] = region
+    return out
+
+
+def _compose_dispersion_cv2_region(base, band_alphas, field, cv2):
+    """Composite one contiguous region with the themed dispersion factors."""
+    luts = field._dispersion_factor_luts
+    anchor = field._dispersion_anchor
     b_u8, g_u8, r_u8, a_u8 = cv2.split(base)
     bf = cv2.addWeighted(
         b_u8, 1.0 / 255.0, b_u8, 0.0, 0.0, dtype=cv2.CV_32F)
@@ -2333,30 +2485,24 @@ def _warp_quantum_cv2(field, source, cv2, dispersion_scale=1.0):
     cache_key = (field._map_stamp, work_w, work_h)
     cache = field._warp_maps_cache
     if cache is not None and cache[0] == cache_key:
-        base_x, base_y, delta_x, delta_y = cache[1]
+        base_x, base_y, band_maps = cache[1]
     else:
         base_ux, base_uy = field._coarse_map(WARP_MAP_RES, 0.0)
-        disp_ux, disp_uy = field._coarse_map(WARP_MAP_RES, 1.0)
-        disp_ux = cv2.subtract(disp_ux, base_ux)
-        disp_uy = cv2.subtract(disp_uy, base_uy)
         base_x = cv2.resize(
             base_ux, (work_w, work_h), interpolation=cv2.INTER_LINEAR)
         base_y = cv2.resize(
             base_uy, (work_w, work_h), interpolation=cv2.INTER_LINEAR)
-        delta_x = cv2.resize(
-            disp_ux, (work_w, work_h), interpolation=cv2.INTER_LINEAR)
-        delta_y = cv2.resize(
-            disp_uy, (work_w, work_h), interpolation=cv2.INTER_LINEAR)
         base_x = cv2.multiply(base_x, float(work_w - 1))
         base_y = cv2.multiply(base_y, float(work_h - 1))
-        delta_x = cv2.multiply(delta_x, float(work_w - 1))
-        delta_y = cv2.multiply(delta_y, float(work_h - 1))
+        band_maps = {}
         field._warp_maps_cache = (
-            cache_key, (base_x, base_y, delta_x, delta_y))
+            cache_key, (base_x, base_y, band_maps))
 
     base = cv2.remap(
         np.ascontiguousarray(work), base_x, base_y, cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
+    if not SPECTRAL_DISPERSION_ENABLED:
+        return _target_image_from_bgra(base)
     alpha_u8 = cv2.extractChannel(work, 3)
     alpha_plane = cv2.addWeighted(
         alpha_u8, 1.0 / 255.0, alpha_u8, 0.0, 0.0, dtype=cv2.CV_32F)
@@ -2365,13 +2511,25 @@ def _warp_quantum_cv2(field, source, cv2, dispersion_scale=1.0):
         if index == 1:
             continue
         chroma = float(position * dispersion_scale)
-        map_x = cv2.addWeighted(base_x, 1.0, delta_x, chroma, 0.0)
-        map_y = cv2.addWeighted(base_y, 1.0, delta_y, chroma, 0.0)
+        band = band_maps.get(chroma)
+        if band is None:
+            band_ux, band_uy = field._coarse_map(WARP_MAP_RES, chroma)
+            map_x = cv2.resize(
+                band_ux, (work_w, work_h),
+                interpolation=cv2.INTER_LINEAR)
+            map_y = cv2.resize(
+                band_uy, (work_w, work_h),
+                interpolation=cv2.INTER_LINEAR)
+            map_x = cv2.multiply(map_x, float(work_w - 1))
+            map_y = cv2.multiply(map_y, float(work_h - 1))
+            band = (map_x, map_y)
+            band_maps[chroma] = band
+        map_x, map_y = band
         band_alphas[index] = cv2.remap(
             alpha_plane, map_x, map_y, cv2.INTER_LINEAR,
             borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
-    out = _compose_dispersion_cv2(base, band_alphas, field, cv2)
-    return _target_image_from_bgra(out)
+    return _compose_dispersion_cv2(
+        base, band_alphas, field, cv2, as_image=True)
 
 
 def _warp_quantum_numpy(field, source, dispersion_scale=1.0):
@@ -2453,6 +2611,8 @@ def _warp_quantum_numpy(field, source, dispersion_scale=1.0):
         sampled = sample_bilinear(channel, base_coord)
         base[..., channel_index] = np.clip(
             sampled + 0.5, 0.0, 255.0).astype(np.uint8)
+    if not SPECTRAL_DISPERSION_ENABLED:
+        return _target_image_from_bgra(base)
 
     alpha_source = src_bytes[..., 3].astype(np.float32) * (1.0 / 255.0)
     band_alphas = [None] * len(_SAMPLE_POSITIONS)

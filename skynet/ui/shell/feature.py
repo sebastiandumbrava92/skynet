@@ -121,8 +121,13 @@ class ShellFeature(ShellChromeMixin):
 
     def _refresh_shell_icons(self, host):
         self._refresh_brain_icon()
+        new_chat_icon = icon("message", theme_color("accent_text"), 15)
         if hasattr(host, "sidebar_new_chat_button"):
-            self.sidebar_new_chat_button.setIcon(icon("message", theme_color("accent_text"), 15))
+            self.sidebar_new_chat_button.setIcon(new_chat_icon)
+        dashboard = getattr(host, "dashboard_feature", None)
+        start_chat = getattr(dashboard, "dashboard_start_button", None)
+        if start_chat is not None:
+            start_chat.setIcon(new_chat_icon)
         if hasattr(host, "sidebar_status_action"):
             host.sidebar_status_action.setIcon(icon("arrow-up-right", theme_color("text_faint"), 13))
         if hasattr(host, "command_bar"):

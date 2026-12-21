@@ -6,6 +6,10 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtWidgets import QSizePolicy
 
 from skynet.ui.shared.widgets.brain_mark import BrainMarkSurface
+from skynet.ui.shared.widgets.brain_morph_frames import (
+    BRAIN_MORPH_FRAME_COUNT,
+    brain_morph_mask_pixmap,
+)
 from skynet.ui.shared.widgets.quantum_warp import (
     NORM_TO_WORLD,
     QuantumHoverWarp,
@@ -95,6 +99,29 @@ class EmptyChatMark(BrainMarkSurface):
         if self._quantum is None or not self._motion_enabled():
             return 0.0
         return self._quantum.accretion_level
+
+    def _morph_progress(self):
+        """Return effective slideshow morph progress (0=brain, 1=accretion disk)."""
+        warp = self._active_quantum_warp()
+        if warp is None:
+            return 0.0
+        return max(0.0, min(1.0, float(warp.accretion_level)))
+
+    def morph_frame_index(self):
+        """Return active brain-to-accretion-disk slideshow frame index."""
+        progress = self._morph_progress()
+        if progress <= 0.001:
+            return 0
+        return round(progress * (BRAIN_MORPH_FRAME_COUNT - 1))
+
+    def _brain_mask(self, mark_size, render_dpr):
+        frame_idx = self.morph_frame_index()
+        if frame_idx <= 0:
+            return super()._brain_mask(mark_size, render_dpr)
+        return brain_morph_mask_pixmap(frame_idx, mark_size, render_dpr)
+
+    def _quantum_accretion_pre_morphed(self, dispersion_layer):
+        return dispersion_layer == "glyph" and self.morph_frame_index() > 0
 
     def glyph_side(self):
         """Return the current on-screen glyph size, scaled to fit the canvas."""

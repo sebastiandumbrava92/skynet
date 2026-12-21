@@ -754,7 +754,6 @@ def warp_glyph_geometry(
     accretion_level=0.0,
     separation_level=0.0,
     singularity_level=0.0,
-    rebirth_level=0.0,
 ):
     """Apply the unified pinch-off and gravitational-pull coordinate field.
 
@@ -772,17 +771,10 @@ def warp_glyph_geometry(
         accretion = max(0.0, min(1.0, float(accretion_level)))
         separation = max(0.0, min(1.0, float(separation_level)))
         singularity = max(0.0, min(1.0, float(singularity_level)))
-        rebirth = max(0.0, min(1.0, float(rebirth_level)))
     except (TypeError, ValueError):
         accretion = 0.0
         separation = 0.0
         singularity = 0.0
-        rebirth = 0.0
-    if rebirth > 0.001:
-        relax = 1.0 - rebirth
-        accretion *= relax
-        separation *= relax
-        singularity *= relax
     morph = 1.0 - accretion_glyph_retention(accretion)
     if morph > 0.002:
         pull = _ACCRETION_MAX_PULL * (morph ** _ACCRETION_PULL_POWER)
