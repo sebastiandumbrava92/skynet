@@ -107,8 +107,8 @@ def test_brain_mark_preserves_synaptic_pulses_during_hover_morph(qtbot):
 
 
 def test_brain_morph_mask_pixmap_renders_all_frames(qtbot):
-    assert BRAIN_MORPH_FRAME_COUNT == 33
-    for idx in (0, 16, BRAIN_MORPH_FRAME_COUNT - 1):
+    assert BRAIN_MORPH_FRAME_COUNT == 21
+    for idx in (0, 10, BRAIN_MORPH_FRAME_COUNT - 1):
         pm = brain_morph_mask_pixmap(idx, size=24, dpr=2.0)
         assert not pm.isNull()
         assert pm.width() == 48

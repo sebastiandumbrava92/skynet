@@ -85,6 +85,12 @@ class DashboardEmptyMark(_HoverMorphMixin, BrainMarkSurface):
     def _mark_opacity(self):
         return DASHBOARD_MARK_OPACITY
 
+    def _paint_bloom(self, *args, **kwargs):
+        # The reference slideshow renders only the morphing glyph itself; skip
+        # the sidebar's static brain-shaped bloom halo so the large Dashboard
+        # mark stays visually consistent with the morph frames.
+        return
+
     def _hover_enabled(self):
         return True
 
