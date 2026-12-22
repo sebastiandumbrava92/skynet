@@ -266,19 +266,34 @@ class EmptyChatMark(BrainMarkSurface):
         return index
 
     def _glow_source_pixmap(self, size):
-        index, half_step = self._glow_frame_state()
-        if half_step and index < BRAIN_INFINITY_FRAME_COUNT - 1:
+        index, blend = self._glow_blend_state()
+        if blend > 0.001 and index < BRAIN_INFINITY_FRAME_COUNT - 1:
             return brain_infinity_blend_pixmap(
-                index, index + 1, 0.5, size, 1.0)
+                index, index + 1, blend, size, 1.0)
         if index <= 0:
             return super()._glow_source_pixmap(size)
         return brain_infinity_mask_pixmap(index, size, 1.0)
 
+    def _glow_blend_state(self):
+        """Return the glow frame and its 1/32-quantized crossfade amount."""
+        index, blend = self._active_frame_state()
+        if blend <= 0.001 or index >= BRAIN_INFINITY_FRAME_COUNT - 1:
+            return index, 0.0
+        step = max(1, min(31, round(blend * 32.0)))
+        return index, step / 32.0
+
     def _glow_variant_key(self):
-        # Half-frame quantization smooths slideshow bloom transitions across
-        # silhouette boundaries while keeping the glow mask cache bounded.
-        index, half_step = self._glow_frame_state()
-        return index if half_step == 0 else (index, half_step)
+        # Quantize the bloom crossfade independently of its cache key so the
+        # glow tracks the actual slideshow frame instead of lagging a half
+        # frame behind during fast transitions, while keeping the cache
+        # bounded and preserving the legacy half-frame key shape.
+        index, blend = self._glow_blend_state()
+        if blend <= 0.0:
+            return index
+        step = round(blend * 32.0)
+        if step == 16:
+            return (index, 1)
+        return (index, blend)
 
     def glyph_side(self):
         """Return the current on-screen glyph size, scaled to fit the canvas."""
@@ -301,6 +316,28 @@ class EmptyChatMark(BrainMarkSurface):
 
     def _mark_opacity(self):
         return EMPTY_CHAT_MARK_OPACITY
+
+    def _apply_warps(self, image, distortion, tint=None,
+                     dispersion_layer="glyph"):
+        if dispersion_layer == "glyph":
+            # Apply the lensing warp to the glyph without the glyph-local
+            # incandescent highlights/ghost glow; the soft background bloom
+            # still follows the active slideshow frame.
+            quantum_warp = self._active_quantum_warp()
+            if quantum_warp is not None:
+                palette = self._dispersion_palette_for(tint)
+                dispersion_scale = float(getattr(
+                    quantum_warp,
+                    f"{dispersion_layer}_dispersion_scale", 1.0))
+                image = quantum_warp.warp(
+                    image, tint,
+                    dispersion_palette=palette,
+                    dispersion_scale=dispersion_scale,
+                    glyph_glow=False,
+                )
+            return self._warp_fisheye(image, distortion)
+        return super()._apply_warps(
+            image, distortion, tint, dispersion_layer=dispersion_layer)
 
     def _mark_pose(self, mark_px, anim_time, boop, done, error, enabled,
                    subtle):

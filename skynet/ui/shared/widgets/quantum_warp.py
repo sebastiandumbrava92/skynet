@@ -3032,7 +3032,8 @@ class QuantumHoverWarp:
         return dispersion
 
     def warp(self, source, accent=None, *, dispersion_palette=None,
-             dispersion_scale=1.0, signal_color=None, light_gain=1.0):
+             dispersion_scale=1.0, signal_color=None, light_gain=1.0,
+             glyph_glow=True):
         """Return ``source`` resampled through QDL/GDL and QGDL blur waves."""
         if not self.available or source is None or source.isNull():
             return source
@@ -3076,8 +3077,8 @@ class QuantumHoverWarp:
                 # A visual flourish must never take down a paint pass.
                 return source
         if self._qgdl_level > 0.001 or self._qgdl_flash > 0.001:
-            result = self._apply_qgdl_wave(result)
-        if signal_color is not None:
+            result = self._apply_qgdl_wave(result, highlight=glyph_glow)
+        if signal_color is not None and glyph_glow:
             if (light_gain >= 0.8
                     and self._finale_strength() > 0.01):
                 result = self._apply_finale_ghosts(
@@ -3734,7 +3735,7 @@ class QuantumHoverWarp:
             crest * group * radial_gate,
             np.float32(0.0), np.float32(1.0)).astype(np.float32, copy=False)
 
-    def _apply_qgdl_wave(self, image):
+    def _apply_qgdl_wave(self, image, highlight=True):
         """Propagate Schrödinger-wave smoke off the formed accretion disk.
 
         Runs exclusively in Stage 4 (and the Finale hold) after the Stage 3
@@ -3954,7 +3955,7 @@ class QuantumHoverWarp:
                     crop, blurred,
                     np.float32(1.0) - mix, mix)
                 caustic = caustic_field * np.float32(self._scale)
-                if float(caustic.max()) > 0.004:
+                if highlight and float(caustic.max()) > 0.004:
                     inc = self._incandescent_highlight_bgr(None)
                     alpha_f = blended_crop[..., 3].astype(np.float32)[..., None]
                     rgb_f = blended_crop[..., :3].astype(np.float32)
@@ -4001,7 +4002,7 @@ class QuantumHoverWarp:
             blurred_f = blurred.astype(np.float32)
             blended_crop = crisp_f + (blurred_f - crisp_f) * mix
             caustic = caustic_field * np.float32(self._scale)
-            if float(caustic.max()) > 0.004:
+            if highlight and float(caustic.max()) > 0.004:
                 inc = self._incandescent_highlight_bgr(None)
                 alpha_f = blended_crop[..., 3:4]
                 target = alpha_f * inc[None, None, :]
