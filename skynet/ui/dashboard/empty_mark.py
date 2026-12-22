@@ -12,13 +12,23 @@ from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtWidgets import QSizePolicy
 
 from skynet.ui.shared.widgets.brain_mark import (
+    _HOVER_MORPH_FORWARD_DURATION,
     BrainMarkSurface,
     _HoverMorphMixin,
+)
+from skynet.ui.shared.widgets.brain_morph_frames import (
+    SUPERINFINITY_FRAME_SPAN,
+    superinfinity_blend_pixmap,
+    superinfinity_mask_pixmap,
 )
 
 DASHBOARD_MARK_SIZE = 320
 DASHBOARD_MARK_SCALE = 0.72
 DASHBOARD_MARK_OPACITY = 1.0
+
+_EASTER_EGG_HOLD_DURATION = 5.0
+_EASTER_EGG_FORWARD_DURATION = 9.0
+_EASTER_EGG_REVERSE_DURATION = 1.4
 
 # Match the New-chat hover target: pointer activation is limited to the glyph
 # silhouette rather than the whole empty-state rectangle.
@@ -41,6 +51,8 @@ class DashboardEmptyMark(_HoverMorphMixin, BrainMarkSurface):
         settings_service=None,
     ):
         self._max_size = max(1, int(size))
+        self._easter_hold_elapsed = 0.0
+        self._easter_progress = 0.0
         super().__init__(
             parent,
             motion=motion,
@@ -140,7 +152,94 @@ class DashboardEmptyMark(_HoverMorphMixin, BrainMarkSurface):
         self._set_hover_state(False)
         super().leaveEvent(event)
 
+    def easter_hold_elapsed(self):
+        """Return seconds held on the accretion disk before the easter egg."""
+        return float(self._easter_hold_elapsed)
+
+    def easter_progress(self):
+        """Return Superinfinity Brain easter-egg progress in [0.0, 1.0]."""
+        return float(self._easter_progress)
+
+    def _should_animate(self):
+        if not self._motion_enabled():
+            return False
+        if super()._should_animate():
+            return True
+        if self._hover_active():
+            return self._morph_progress >= 1.0 and self._easter_progress < 1.0
+        return self._easter_progress > 0.0
+
+    def _tick(self, dt):
+        if not self._motion_enabled():
+            self._easter_hold_elapsed = 0.0
+            self._easter_progress = 0.0
+            super()._tick(dt)
+            return
+        step_dt = max(0.0, float(dt))
+        if self._hover_active():
+            prev_morph = self._morph_progress
+            super()._tick(dt)
+            if self._morph_progress >= 1.0:
+                if prev_morph < 1.0:
+                    to_full = (1.0 - prev_morph) * _HOVER_MORPH_FORWARD_DURATION
+                    hold_dt = max(0.0, step_dt - to_full)
+                else:
+                    hold_dt = step_dt
+                if self._easter_hold_elapsed < _EASTER_EGG_HOLD_DURATION:
+                    total_hold = self._easter_hold_elapsed + hold_dt
+                    overflow = max(0.0, total_hold - _EASTER_EGG_HOLD_DURATION)
+                    self._easter_hold_elapsed = min(
+                        _EASTER_EGG_HOLD_DURATION, total_hold)
+                    if overflow > 0.0:
+                        self._easter_progress = min(
+                            1.0,
+                            self._easter_progress
+                            + overflow / _EASTER_EGG_FORWARD_DURATION,
+                        )
+                elif self._easter_progress < 1.0:
+                    self._easter_progress = min(
+                        1.0,
+                        self._easter_progress
+                        + hold_dt / _EASTER_EGG_FORWARD_DURATION,
+                    )
+        else:
+            self._easter_hold_elapsed = 0.0
+            if self._easter_progress > 0.0:
+                new_prog = (
+                    self._easter_progress
+                    - step_dt / _EASTER_EGG_REVERSE_DURATION
+                )
+                if new_prog <= 0.0:
+                    self._easter_progress = 0.0
+                    rem_dt = max(
+                        0.0, -new_prog * _EASTER_EGG_REVERSE_DURATION)
+                    super()._tick(rem_dt)
+                else:
+                    self._easter_progress = new_prog
+                    BrainMarkSurface._tick(self, dt)
+            else:
+                super()._tick(dt)
+
+    def _refresh_motion(self):
+        if not self._motion_enabled():
+            self._easter_hold_elapsed = 0.0
+            self._easter_progress = 0.0
+        super()._refresh_motion()
+
+    def _brain_mask(self, mark_size, render_dpr):
+        if self._motion_enabled() and self._easter_progress > 0.0:
+            pos = self._easter_progress * float(SUPERINFINITY_FRAME_SPAN)
+            idx_a = int(pos)
+            frac = pos - idx_a
+            if frac <= 0.001 or idx_a >= SUPERINFINITY_FRAME_SPAN:
+                return superinfinity_mask_pixmap(idx_a, mark_size, render_dpr)
+            return superinfinity_blend_pixmap(
+                idx_a, idx_a + 1, frac, mark_size, render_dpr)
+        return super()._brain_mask(mark_size, render_dpr)
+
     def hideEvent(self, event):
         self._hovered = False
         self._morph_progress = 0.0
+        self._easter_hold_elapsed = 0.0
+        self._easter_progress = 0.0
         super().hideEvent(event)

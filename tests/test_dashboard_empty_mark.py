@@ -45,11 +45,33 @@ def test_dashboard_empty_mark_uses_glyph_hover_morph_without_quantum(qtbot):
         mark._tick(0.60)
         assert mark.morph_progress() == 1.0
         assert mark.morph_frame_index() == BRAIN_MORPH_FRAME_COUNT - 1
+        assert 0.2 < mark.easter_hold_elapsed() < 0.3
+        assert mark.easter_progress() == 0.0
+        assert mark._should_animate() is True
+
+        # Holding on the accretion disk for 5s keeps it on the accretion disk.
+        mark._tick(4.65)
+        assert mark.morph_progress() == 1.0
+        assert 4.85 <= mark.easter_hold_elapsed() < 5.0
+        assert mark.easter_progress() == 0.0
+        assert mark._should_animate() is True
+
+        # Passing 5s carries the animation into Superinfinity Brain -> Inverted Brain.
+        mark._tick(4.60)
+        assert mark.easter_hold_elapsed() == 5.0
+        assert 0.4 < mark.easter_progress() < 0.6
+        assert mark._should_animate() is True
+
+        mark._tick(5.0)
+        assert mark.easter_progress() == 1.0
         assert mark._should_animate() is False
 
         mark.leaveEvent(QEvent(QEvent.Type.Leave))
         assert mark._hovered is False
         assert mark._should_animate() is True
+        mark._tick(1.45)
+        assert mark.easter_progress() == 0.0
+        assert 0.0 <= mark.morph_progress() < 1.0
         mark._tick(0.75)
         assert mark.morph_progress() == 0.0
         assert mark._should_animate() is False

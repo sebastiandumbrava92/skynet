@@ -29,7 +29,15 @@ except ImportError:  # NumPy is optional in Skynet.
 from skynet.ui.shared.theme import color
 from skynet.ui.shared.widgets.infinity_loop_frames import (
     INFINITY_LOOP_BOUNCE_START as INFINITY_LOOP_BOUNCE_START,
+)
+from skynet.ui.shared.widgets.infinity_loop_frames import (
     INFINITY_LOOP_FRAMES,
+)
+from skynet.ui.shared.widgets.superinfinity_frames import (
+    SUPERINFINITY_FRAME_SPAN as SUPERINFINITY_FRAME_SPAN,
+)
+from skynet.ui.shared.widgets.superinfinity_frames import (
+    SUPERINFINITY_FRAMES,
 )
 
 _RAW_BRAIN_MORPH_FRAMES: tuple[str, ...] = (
@@ -335,4 +343,27 @@ def brain_infinity_blend_pixmap(
     """Return a liquid crossfade between two combined V8 frames."""
     return _blend_pixmap_for(
         BRAIN_INFINITY_FRAMES, "infinity", frame_a, frame_b,
+        blend, size, dpr)
+
+
+def superinfinity_mask_pixmap(
+    frame_index: int,
+    size: int = 24,
+    dpr: float = 1.0,
+) -> QPixmap:
+    """Render one Superinfinity Brain continuation frame as a cached pixmap."""
+    return _mask_pixmap_for(
+        SUPERINFINITY_FRAMES, "superinfinity", frame_index, size, dpr)
+
+
+def superinfinity_blend_pixmap(
+    frame_a: int,
+    frame_b: int,
+    blend: float,
+    size: int = 24,
+    dpr: float = 1.0,
+) -> QPixmap:
+    """Return a liquid crossfade between two Superinfinity Brain frames."""
+    return _blend_pixmap_for(
+        SUPERINFINITY_FRAMES, "superinfinity", frame_a, frame_b,
         blend, size, dpr)
