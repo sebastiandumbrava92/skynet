@@ -28,6 +28,13 @@ timeline (pointer motion accelerates the stage clock up to 1.35x):
   Schrödinger flow (Schrödinger's Smoke) paired with the live TDSE wave field
   drives outward-propagating quantum smoke plumes and luminous wavefront
   caustics off the accretion disk.
+* Once the final stage completes at 12 seconds, the accretion disk continues
+  into the 40-frame Infinity Brain loop (Seal Top -> Dual Orbit CCW -> Seal
+  Top -> Dual Orbit CW -> Seal Top).  After sealing the top once, the hovered
+  loop wraps seamlessly from the final Seal Top frame back to the post-Seal-Top
+  disk so the cycle always plays forward without bouncing; leaving rapidly
+  reverses the loop back to the unsealed open-top disk, then rewinds the
+  twelve-second stage timeline back to the brain.
 
 Leaving the glyph rewinds the lensing clock in reverse over a fixed duration
 independent of how long the pointer hovered, so every stage unwinds smoothly
@@ -60,6 +67,11 @@ try:  # NumPy is optional in Skynet; the effect simply stays off without it.
 except ImportError:  # pragma: no cover - exercised only without NumPy
     np = None
 
+from skynet.ui.shared.widgets.infinity_loop_frames import (
+    INFINITY_LOOP_BOUNCE_START as _INFINITY_LOOP_BOUNCE_START,
+    INFINITY_LOOP_DURATION as _INFINITY_LOOP_SECONDS,
+    INFINITY_LOOP_FRAME_SPAN as _INFINITY_LOOP_FRAME_SPAN,
+)
 from skynet.ui.shared.widgets.schrodinger_fluid import SchrodingerFluid
 
 _cv2 = None
@@ -206,6 +218,14 @@ _LENSING_STAGE_TOTAL = 3 * _LENSING_STAGE_COUNT
 _LENSING_SUBTLE_THRESHOLD_SCALE = 1.35
 _LENSING_SUBTLE_RAMP_SCALE = 1.15
 
+# Infinity Brain loop continuation played after the four-stage timeline
+# completes.  Positions are continuous frame units in [0, 39]; after sealing
+# the top (0 -> 7), the hovered loop wraps forward across [7, 39).
+_LOOP_FRAME_SPAN = float(_INFINITY_LOOP_FRAME_SPAN)
+_LOOP_BOUNCE_START = float(_INFINITY_LOOP_BOUNCE_START)
+_LOOP_LEG_DURATION = float(_INFINITY_LOOP_SECONDS)
+_LOOP_REWIND_SPEED = 2.8
+
 # QDL artistic character: seven quantized wavepacket injections around the
 # pointer well (alternating chirality and order), outgoing wavefronts and a
 # traveling geometric wave ripple that deepens with each Energy stage.
@@ -261,6 +281,11 @@ _GDL_ACCEL_NORM_PERCENTILE = 99.0
 _GDL_ACCEL_FIELD_SMOOTH = 12.0
 _GDL_ACCEL_TIME_WEIGHT = 0.58
 _GDL_MAX_DEFLECT = 0.68
+# Radial scale of the smooth quartic falloff applied to each pocket's
+# deflection.  Without it, the long-range tail of the lens pushes the whole
+# brain silhouette outward during GDL; confining the bend to the pocket keeps
+# its local arcs and Einstein rings while preserving the brain's radius.
+_GDL_DEFLECT_FALLOFF_RADIUS = 0.55
 _GDL_TIDAL_SHEAR = 0.085
 _GDL_SWIRL_GAIN = 0.14
 _GDL_BREATH = 0.042
@@ -840,11 +865,17 @@ class QuantumHoverWarp:
         self._fluid_step_acc = 0.0
         self._qgdl_spark_timer = 0.0
         self._qgdl_spark_serial = 0
+        self._loop_position = 0.0
+        self._loop_direction = 1.0
         self._rewinding = False
         self._rewind_time = 0.0
         self._rewind_duration = 0.0
         self._rewind_dwell_start = 0.0
         self._rewind_charge_start = 0.0
+        self._rewind_loop_active = False
+        self._rewind_loop_start = 0.0
+        self._rewind_loop_time = 0.0
+        self._rewind_loop_duration = 0.0
 
     # -- public state -----------------------------------------------------
 
@@ -852,7 +883,8 @@ class QuantumHoverWarp:
     def active(self):
         return self.available and (
             self.hw > WARP_SNAP or self._qdl_level > 0.001
-            or self._gdl_level > 0.001 or self._qgdl_level > 0.001)
+            or self._gdl_level > 0.001 or self._qgdl_level > 0.001
+            or self._loop_position > 0.001)
 
     @property
     def should_animate(self):
@@ -860,7 +892,8 @@ class QuantumHoverWarp:
             self._requested or self.hw > 0.001
             or self._qdl_level > 0.001
             or self._gdl_level > 0.001
-            or self._qgdl_level > 0.001 or not self._reset_done)
+            or self._qgdl_level > 0.001
+            or self._loop_position > 0.001 or not self._reset_done)
 
     @property
     def hover_weight(self):
@@ -1009,7 +1042,8 @@ class QuantumHoverWarp:
 
         The slideshow holds the brain through Stage 1 (QDL, 0-3s) and Stage 2
         (GDL, 3-6s), advances smoothly into the accretion disk across Stage 3
-        (6-9s), and holds at 1.0 throughout Stage 4 (QGDL accretion smoke).
+        (6-9s), and holds at 1.0 throughout Stage 4 (QGDL accretion smoke) and
+        the Singularity → Infinity loop continuation.
         """
         if not self.available:
             return 0.0
@@ -1024,6 +1058,25 @@ class QuantumHoverWarp:
         if u >= 1.0 - 1e-9:
             return 1.0
         return u * u * (3.0 - 2.0 * u)
+
+    @property
+    def infinity_loop_position(self):
+        """Return continuous loop frame position in [0, 39].
+
+        Position 0 is the open-top accretion disk (also the final brain-morph
+        frame), position 7 is the sealed two-hole disk after Seal Top, and
+        position 39 closes back onto that same sealed disk.  While hovered the
+        loop runs Seal Top once and then wraps forward from 39 back to 7.
+        """
+        if not self.available:
+            return 0.0
+        return max(
+            0.0, min(_LOOP_FRAME_SPAN, float(self._loop_position)))
+
+    @property
+    def infinity_loop_direction(self):
+        """Return +1 while the loop advances and -1 while it reverses."""
+        return 1 if self._loop_direction >= 0.0 else -1
 
     @property
     def lensing_effect(self):
@@ -1318,6 +1371,16 @@ class QuantumHoverWarp:
             _REWIND_MIN_DURATION
             + (_REWIND_DURATION - _REWIND_MIN_DURATION) * math.sqrt(ratio)
         )
+        self._rewind_loop_start = max(
+            0.0, min(_LOOP_FRAME_SPAN, float(self._loop_position)))
+        self._rewind_loop_time = 0.0
+        self._rewind_loop_duration = (
+            (self._infinity_loop_leg_duration() / _LOOP_REWIND_SPEED)
+            * self._rewind_loop_start / _LOOP_FRAME_SPAN
+            if self._rewind_loop_start > 1e-6 else 0.0
+        )
+        self._rewind_loop_active = self._rewind_loop_duration > 1e-6
+        self._loop_direction = -1.0
 
     def _rewind_progress(self):
         if not self._rewinding or self._rewind_duration <= 0.0:
@@ -1394,20 +1457,52 @@ class QuantumHoverWarp:
                 tier += 1
         return min(len(thresholds), tier)
 
+    def _infinity_loop_leg_duration(self):
+        """Return seconds for one full Infinity Brain loop span."""
+        scale = (
+            _LENSING_SUBTLE_THRESHOLD_SCALE if self._subtle else 1.0)
+        return max(1e-6, _LOOP_LEG_DURATION * scale)
+
     def _update_rewind_clock(self, active, dt):
         if active:
             if self._rewinding:
-                # Resume seamlessly from the current virtual dwell on re-entry.
-                self._dwell_time = self._virtual_dwell()
+                if self._rewind_loop_active:
+                    # Resume the loop from its current frame with the stage
+                    # clock saturated so the lensing levels stay full.
+                    self._dwell_time = self._max_lensing_dwell()
+                    self._loop_direction = 1.0
+                else:
+                    # Resume seamlessly from the current virtual dwell.
+                    self._dwell_time = self._virtual_dwell()
+                    self._loop_direction = 1.0
                 self._rewinding = False
                 self._rewind_time = 0.0
                 self._rewind_duration = 0.0
+                self._rewind_loop_active = False
+                self._rewind_loop_start = 0.0
+                self._rewind_loop_time = 0.0
+                self._rewind_loop_duration = 0.0
             return
         if self._was_active:
             self._begin_rewind()
-        if self._rewinding:
-            self._rewind_time = min(
-                self._rewind_duration, self._rewind_time + dt)
+        if not self._rewinding:
+            return
+        if self._rewind_loop_active:
+            # Play the loop backwards from wherever it was when hover ended.
+            self._rewind_loop_time = min(
+                self._rewind_loop_duration,
+                self._rewind_loop_time + dt)
+            progress = (
+                self._rewind_loop_time / self._rewind_loop_duration
+                if self._rewind_loop_duration > 0.0 else 1.0)
+            self._loop_position = self._rewind_loop_start * max(
+                0.0, 1.0 - progress)
+            if progress >= 1.0 - 1e-9:
+                self._loop_position = 0.0
+                self._rewind_loop_active = False
+            return
+        self._rewind_time = min(
+            self._rewind_duration, self._rewind_time + dt)
 
     def _finish_rewind_frame(self):
         if not (self._rewinding
@@ -1418,6 +1513,12 @@ class QuantumHoverWarp:
         self._rewind_duration = 0.0
         self._rewind_dwell_start = 0.0
         self._rewind_charge_start = 0.0
+        self._rewind_loop_active = False
+        self._rewind_loop_start = 0.0
+        self._rewind_loop_time = 0.0
+        self._rewind_loop_duration = 0.0
+        self._loop_position = 0.0
+        self._loop_direction = 1.0
         self._dwell_time = 0.0
         self._interaction_time = 0.0
         self.charge = 0.0
@@ -1635,6 +1736,23 @@ class QuantumHoverWarp:
             + _STAGE_ACCEL_BOOST * accel)
         return max(1.0, min(_STAGE_SPEED_MAX, 1.0 + boost))
 
+    def _advance_infinity_loop(self, step):
+        """Advance the post-finale loop forward, wrapping after Seal Top."""
+        self._loop_direction = 1.0
+        duration = self._infinity_loop_leg_duration()
+        delta = (step / duration) * _LOOP_FRAME_SPAN
+        position = self._loop_position + delta
+        # Advance through Seal Top (0 -> _LOOP_BOUNCE_START) once, then wrap
+        # seamlessly from the final Seal Top frame (_LOOP_FRAME_SPAN) back to
+        # the identical post-Seal-Top disk (_LOOP_BOUNCE_START) so the loop
+        # never bounces or repeats a half-cycle in reverse.
+        cycle_span = _LOOP_FRAME_SPAN - _LOOP_BOUNCE_START
+        if position >= _LOOP_FRAME_SPAN and cycle_span > 0.0:
+            position = _LOOP_BOUNCE_START + (
+                (position - _LOOP_BOUNCE_START) % cycle_span)
+        self._loop_position = max(
+            0.0, min(_LOOP_FRAME_SPAN, position))
+
     def _advance_lensing_stages(self, active, dt):
         """Advance the three three-second QDL / GDL / QGDL timeline stages.
 
@@ -1642,15 +1760,21 @@ class QuantumHoverWarp:
         QDL occupies 0-3s, GDL 3-6s (holding QDL at full), and QGDL 6-9s
         (holding QDL and GDL at full).  The remaining 9-12s is Stage 4, the
         brain-to-accretion-disk slideshow, during which all three lensing
-        levels stay at full strength.  Pointer motion accelerates the active
-        stage clock up to 1.35x.  Leaving rewinds the same clock so every
-        effect unwinds in reverse.
+        levels stay at full strength.  Once the final stage completes the
+        Singularity → Infinity loop ping-pongs until hover ends.  Pointer
+        motion accelerates the active stage clock up to 1.35x.  Leaving
+        reverses the loop first, then rewinds the same clock so every effect
+        unwinds in reverse.
         """
         leaving = self._was_active and not active
         if active:
             step = dt * self._stage_clock_speed()
+            max_dwell = self._max_lensing_dwell()
+            was_saturated = self._dwell_time >= max_dwell - 1e-9
             self._dwell_time = min(
-                self._dwell_time + step, self._max_lensing_dwell())
+                self._dwell_time + step, max_dwell)
+            if was_saturated and self._dwell_time >= max_dwell - 1e-9:
+                self._advance_infinity_loop(step)
 
         if active or self._rewinding:
             dwell = (
@@ -2665,6 +2789,8 @@ class QuantumHoverWarp:
                 defl_total_y = np.zeros_like(world_y, dtype=np.float32)
                 core_sq = np.float32(
                     _GDL_POCKET_CORE * _GDL_POCKET_CORE)
+                falloff_scale = np.float32(
+                    1.0 / (_GDL_DEFLECT_FALLOFF_RADIUS ** 4))
                 for index, (pocket, weight) in enumerate(
                         zip(pockets, weights)):
                     share = weight / total_weight
@@ -2677,6 +2803,8 @@ class QuantumHoverWarp:
                     dy = qy - np.float32(pocket.y)
                     lens_r2 = dx * dx + dy * dy
                     deflect = theta_sq / (lens_r2 + core_sq)
+                    deflect *= np.exp(
+                        -(lens_r2 * lens_r2) * falloff_scale)
                     shear = 1.0 + _GDL_POCKET_SHEAR * (
                         0.25 + 0.75 * pocket.activity)
                     squeeze = 1.0 / math.sqrt(max(1.0, shear))

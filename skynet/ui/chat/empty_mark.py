@@ -9,9 +9,11 @@ from PySide6.QtWidgets import QSizePolicy
 
 from skynet.ui.shared.widgets.brain_mark import BrainMarkSurface
 from skynet.ui.shared.widgets.brain_morph_frames import (
+    BRAIN_INFINITY_FRAME_COUNT,
     BRAIN_MORPH_FRAME_COUNT,
-    brain_morph_blend_pixmap,
-    brain_morph_mask_pixmap,
+    INFINITY_LOOP_FRAME_SPAN,
+    brain_infinity_blend_pixmap,
+    brain_infinity_mask_pixmap,
 )
 from skynet.ui.shared.widgets.quantum_warp import (
     NORM_TO_WORLD,
@@ -57,13 +59,18 @@ class EmptyChatMark(BrainMarkSurface):
       with the live TDSE wave field) while QDL and GDL remain active alongside
       the dreamy superposition finale (photon ring, interference fringes,
       and rotating corona arcs).
+    - After Stage 4 completes (12s+): the Infinity Brain loop seals the top
+      once and then wraps seamlessly forward from the final Seal Top frame
+      back to the post-Seal-Top disk while the finale lensing stays active.
+      Leaving rapidly reverses the loop from its current frame back into the
+      unsealed open-top disk and then rewinds the stage timeline to the brain.
 
     The slideshow mask crossfades adjacent frames with Stage 3 progress and
-    plays backward on leave, while the QDL/GDL/QGDL lensing warp always acts
-    on the active slideshow frame. Leaving rewinds all active stages and the
-    slideshow smoothly back to the brain over a fixed duration. The warp
-    applies to glyph pixels and the existing bloom, with a small exit
-    hysteresis around the glyph hit target so edge grazes don't flicker.
+    the loop position, while the QDL/GDL/QGDL lensing warp always acts on the
+    active slideshow frame. Leaving rewinds the loop and all active stages
+    smoothly back to the brain. The warp applies to glyph pixels and the
+    existing bloom, with a small exit hysteresis around the glyph hit target
+    so edge grazes don't flicker.
     """
 
     _show_state_tooltip = False
@@ -163,15 +170,32 @@ class EmptyChatMark(BrainMarkSurface):
             return 0
         return round(progress * (BRAIN_MORPH_FRAME_COUNT - 1))
 
-    def _morph_frame_state(self, quantize=None):
-        """Return ``(frame_index, blend)`` for the continuous slideshow."""
-        progress = self.morph_progress()
-        if progress <= 0.001:
-            return 0, 0.0
-        position = progress * (BRAIN_MORPH_FRAME_COUNT - 1)
+    def loop_position(self):
+        """Return continuous Infinity Brain loop position (0..39)."""
+        if self._quantum is None or not self._motion_enabled():
+            return 0.0
+        return max(0.0, min(
+            float(INFINITY_LOOP_FRAME_SPAN),
+            float(self._quantum.infinity_loop_position)))
+
+    def loop_progress(self):
+        """Return Infinity Brain loop progress in 0..1."""
+        return self.loop_position() / float(INFINITY_LOOP_FRAME_SPAN)
+
+    def loop_frame_index(self):
+        """Return active 40-frame loop index (0..39), or 0 before the loop."""
+        return round(self.loop_position())
+
+    def animation_frame_index(self):
+        """Return active combined 60-frame Infinity Brain frame index."""
+        index, _blend = self._active_frame_state()
+        return index
+
+    @staticmethod
+    def _frame_state_at(position, frame_count, quantize=None):
         index = int(position)
-        if index >= BRAIN_MORPH_FRAME_COUNT - 1:
-            return BRAIN_MORPH_FRAME_COUNT - 1, 0.0
+        if index >= frame_count - 1:
+            return frame_count - 1, 0.0
         blend = position - index
         if blend <= 0.001:
             return index, 0.0
@@ -184,58 +208,74 @@ class EmptyChatMark(BrainMarkSurface):
                 return index + 1, 0.0
         return index, blend
 
+    def _morph_frame_state(self, quantize=None):
+        """Return ``(frame_index, blend)`` for the continuous brain morph."""
+        progress = self.morph_progress()
+        if progress <= 0.001:
+            return 0, 0.0
+        position = progress * (BRAIN_MORPH_FRAME_COUNT - 1)
+        return self._frame_state_at(
+            position, BRAIN_MORPH_FRAME_COUNT, quantize)
+
+    def _active_frame_state(self, quantize=None):
+        """Return ``(frame_index, blend)`` for the combined V8 slideshow."""
+        loop_position = self.loop_position()
+        if loop_position > 1e-4:
+            position = (BRAIN_MORPH_FRAME_COUNT - 1) + loop_position
+            return self._frame_state_at(
+                position, BRAIN_INFINITY_FRAME_COUNT, quantize)
+        return self._morph_frame_state(quantize)
+
     def _mask_layers(self, mark_size, render_dpr):
         return ((
             self._brain_mask(mark_size, render_dpr), 1.0),)
 
     def _brain_mask(self, mark_size, render_dpr):
-        progress = self.morph_progress()
-        if progress <= 0.001:
+        index, blend = self._active_frame_state()
+        if index <= 0 and blend <= 0.001:
             return super()._brain_mask(mark_size, render_dpr)
-        position = progress * (BRAIN_MORPH_FRAME_COUNT - 1)
-        index = int(position)
-        if index >= BRAIN_MORPH_FRAME_COUNT - 1:
-            return brain_morph_mask_pixmap(
-                BRAIN_MORPH_FRAME_COUNT - 1, mark_size, render_dpr)
-        blend = position - index
+        if index >= BRAIN_INFINITY_FRAME_COUNT - 1:
+            return brain_infinity_mask_pixmap(
+                index, mark_size, render_dpr)
         if blend <= 0.001:
             if index <= 0:
                 return super()._brain_mask(mark_size, render_dpr)
-            return brain_morph_mask_pixmap(index, mark_size, render_dpr)
+            return brain_infinity_mask_pixmap(index, mark_size, render_dpr)
         steps = _MASK_BLEND_STEPS
         blend = max(1, min(steps - 1, round(blend * steps))) / float(steps)
         if blend >= 0.999:
-            return brain_morph_mask_pixmap(
+            return brain_infinity_mask_pixmap(
                 index + 1, mark_size, render_dpr)
-        return brain_morph_blend_pixmap(
+        return brain_infinity_blend_pixmap(
             index, index + 1, blend, mark_size, render_dpr)
 
     def _glow_frame_state(self):
-        """Return ``(frame_index, half_step)`` for smooth Stage 4 bloom."""
-        index, blend = self._morph_frame_state()
-        if blend >= 0.75 and index < BRAIN_MORPH_FRAME_COUNT - 1:
+        """Return ``(frame_index, half_step)`` for smooth slideshow bloom."""
+        index, blend = self._active_frame_state()
+        if blend >= 0.75 and index < BRAIN_INFINITY_FRAME_COUNT - 1:
             return index + 1, 0
-        if blend >= 0.25 and index < BRAIN_MORPH_FRAME_COUNT - 1:
+        if blend >= 0.25 and index < BRAIN_INFINITY_FRAME_COUNT - 1:
             return index, 1
         return index, 0
 
     def _glow_frame_index(self):
         """Return the nearest slideshow frame for the soft bloom source."""
-        index, blend = self._morph_frame_state()
-        if blend >= 0.5 and index < BRAIN_MORPH_FRAME_COUNT - 1:
+        index, blend = self._active_frame_state()
+        if blend >= 0.5 and index < BRAIN_INFINITY_FRAME_COUNT - 1:
             index += 1
         return index
 
     def _glow_source_pixmap(self, size):
         index, half_step = self._glow_frame_state()
-        if half_step and index < BRAIN_MORPH_FRAME_COUNT - 1:
-            return brain_morph_blend_pixmap(index, index + 1, 0.5, size, 1.0)
+        if half_step and index < BRAIN_INFINITY_FRAME_COUNT - 1:
+            return brain_infinity_blend_pixmap(
+                index, index + 1, 0.5, size, 1.0)
         if index <= 0:
             return super()._glow_source_pixmap(size)
-        return brain_morph_mask_pixmap(index, size, 1.0)
+        return brain_infinity_mask_pixmap(index, size, 1.0)
 
     def _glow_variant_key(self):
-        # Half-frame quantization smooths Stage 4 bloom transitions across
+        # Half-frame quantization smooths slideshow bloom transitions across
         # silhouette boundaries while keeping the glow mask cache bounded.
         index, half_step = self._glow_frame_state()
         return index if half_step == 0 else (index, half_step)

@@ -921,6 +921,114 @@ def test_slideshow_morphs_only_in_stage_three_before_qgdl_smoke():
     assert subtle.morph_progress == pytest.approx(0.5)
 
 
+def test_singularity_infinity_loop_frames_continue_brain_morph(qtbot):
+    from skynet.ui.shared.widgets.brain_morph_frames import (
+        BRAIN_INFINITY_FRAMES,
+        BRAIN_INFINITY_FRAME_COUNT,
+        BRAIN_MORPH_FRAME_COUNT,
+        INFINITY_LOOP_BOUNCE_START,
+        INFINITY_LOOP_FRAME_COUNT,
+        INFINITY_LOOP_FRAMES,
+        brain_infinity_blend_pixmap,
+        brain_infinity_mask_pixmap,
+        brain_morph_mask_pixmap,
+    )
+
+    assert BRAIN_MORPH_FRAME_COUNT == 21
+    assert INFINITY_LOOP_FRAME_COUNT == 40
+    assert INFINITY_LOOP_BOUNCE_START == 7
+    assert BRAIN_INFINITY_FRAME_COUNT == 60
+    last_brain = BRAIN_MORPH_FRAME_COUNT - 1
+    sealed_index = last_brain + INFINITY_LOOP_BOUNCE_START
+    assert BRAIN_INFINITY_FRAMES[last_brain] == INFINITY_LOOP_FRAMES[0]
+    assert INFINITY_LOOP_FRAMES[INFINITY_LOOP_BOUNCE_START] == INFINITY_LOOP_FRAMES[-1]
+    assert BRAIN_INFINITY_FRAMES[-1] == BRAIN_INFINITY_FRAMES[sealed_index]
+    assert (
+        brain_infinity_mask_pixmap(last_brain, 64, 1.0).toImage()
+        == brain_morph_mask_pixmap(last_brain, 64, 1.0).toImage()
+    )
+    assert (
+        brain_infinity_mask_pixmap(
+            BRAIN_INFINITY_FRAME_COUNT - 1, 64, 1.0).toImage()
+        == brain_infinity_mask_pixmap(sealed_index, 64, 1.0).toImage()
+    )
+    blended = brain_infinity_blend_pixmap(30, 31, 0.5, 64, 1.0)
+    assert not blended.isNull()
+    assert blended.toImage() != brain_infinity_mask_pixmap(30, 64, 1.0).toImage()
+
+
+def test_infinity_loop_ping_pongs_after_final_stage_and_reverses_on_leave():
+    from skynet.ui.shared.widgets.brain_morph_frames import (
+        INFINITY_LOOP_BOUNCE_START,
+        INFINITY_LOOP_FRAME_SPAN,
+    )
+    from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
+
+    warp = QuantumHoverWarp()
+    if not warp.available:
+        pytest.skip("NumPy is not installed")
+    dt = 1.0 / 30.0
+    span = float(INFINITY_LOOP_FRAME_SPAN)
+    bounce_start = float(INFINITY_LOOP_BOUNCE_START)
+    warp.set_pointer(0.12, -0.05, True)
+    warp._dwell_time = warp._max_lensing_dwell() - dt
+    warp.advance(dt)
+    assert warp.morph_progress == pytest.approx(1.0)
+    assert warp.lensing_stage == 21
+    assert warp.infinity_loop_position == 0.0
+
+    # The loop starts on the next hovered tick and advances forward through Seal Top.
+    warp.advance(dt)
+    assert 0.0 < warp.infinity_loop_position < bounce_start
+    assert warp.infinity_loop_direction == 1
+    assert warp.morph_progress == pytest.approx(1.0)
+    assert warp.qgdl_level == pytest.approx(1.0)
+
+    # Reaching the final Seal Top frame wraps seamlessly forward to the
+    # post-Seal-Top disk (frame 7) without bouncing or repeating in reverse.
+    warp._loop_position = span - 0.05
+    warp._loop_direction = 1.0
+    warp._advance_lensing_stages(True, dt)
+    assert warp.infinity_loop_direction == 1
+    assert bounce_start <= warp.infinity_loop_position < bounce_start + 1.0
+
+    # Leaving mid-loop rapidly reverses the loop from its current frame back
+    # to the unsealed open-top disk while the finale lensing stays full, then
+    # runs the standard timeline rewind.
+    warp._loop_position = 6.0
+    warp._loop_direction = 1.0
+    warp.clear_hover()
+    warp.advance(dt)
+    assert warp._rewinding and warp._rewind_loop_active
+    assert warp.infinity_loop_direction == -1
+    assert 0.0 < warp.infinity_loop_position < 6.0
+    assert warp._rewind_loop_duration < (
+        warp._infinity_loop_leg_duration() * 6.0 / span)
+    assert warp.morph_progress == pytest.approx(1.0)
+    assert warp.qgdl_level == pytest.approx(1.0)
+    assert warp.should_animate
+
+    # Re-entering mid-rewind resumes the loop from the same frame forward.
+    paused = warp.infinity_loop_position
+    warp.set_pointer(0.12, -0.05, True)
+    warp.advance(dt)
+    assert not warp._rewinding
+    assert warp.infinity_loop_position > paused
+    assert warp.infinity_loop_direction == 1
+    assert warp.morph_progress == pytest.approx(1.0)
+
+    warp.clear_hover()
+    for _ in range(200):
+        warp.advance(dt)
+        if not warp._rewinding and not warp.should_animate:
+            break
+    assert not warp._rewinding
+    assert warp.infinity_loop_position == 0.0
+    assert warp.morph_progress == 0.0
+    assert warp.qgdl_level == 0.0
+    assert not warp.should_animate
+
+
 def test_pointer_motion_accelerates_stage_clock():
     from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.quantum_warp import QuantumHoverWarp
@@ -1559,15 +1667,28 @@ def test_empty_chat_mark_lensing_stages_and_smooth_return(qtbot):
         moved_frame = _render_mark_image(mark)
         assert moved_frame != lensed_frame
 
-        # Leaving rewinds Stage 4 smoke and then the Stage 3 slideshow smoothly.
+        # Leaving plays the Singularity Infinity loop backwards from its
+        # current frame before rewinding Stage 4/3 back toward the brain.
+        loop_at_leave = mark.loop_position()
+        assert loop_at_leave > 0.0
         mark._clear_quantum_pointer()
-        for _ in range(18):
+        for _ in range(2):
             mark._tick(1.0 / 30.0)
+        assert warp._rewinding
+        assert warp._rewind_loop_active
+        assert warp.morph_progress == 1.0
+        assert warp.qgdl_level == 1.0
+        assert 0.0 < mark.loop_position() < loop_at_leave
+        assert mark._active_quantum_warp() is warp
+        assert warp.hw > 0.05
+
+        for _ in range(60):
+            mark._tick(1.0 / 30.0)
+            if 0.0 < warp.morph_progress < 0.95:
+                break
         assert warp._rewinding
         assert 0.0 < warp.morph_progress < 0.95
         assert 0 < mark.morph_frame_index() < BRAIN_MORPH_FRAME_COUNT - 1
-        assert mark._active_quantum_warp() is warp
-        assert warp.hw > 0.05
         mid_frame = _render_mark_image(mark)
         assert mid_frame != lensed_frame
         assert mid_frame != rest

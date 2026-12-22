@@ -66,8 +66,14 @@ an agent works, a **Pulse Chorus** lights the brain:
   `skynet/ui/shared/widgets/quantum_warp.py`: Stage 1 (0-3s) QDL, Stage 2
   (3-6s) GDL, Stage 3 (6-9s) the Brain → Accretion Disk slideshow, and Stage 4
   (9-12s and hold) QGDL accretion-disk smoke propagating via Schrödinger's wave
-  equation. Each lensing effect contains seven compressed internal **Energy**
-  tiers (the Energy is the artistic intensity of that lensing effect). Pointer
+  equation. Once Stage 4 completes, the accretion disk continues into the
+  40-frame **Infinity Brain** loop
+  (`skynet/ui/shared/widgets/infinity_loop_frames.py`): Seal Top → Dual Orbit
+  CCW → Seal Top → Dual Orbit CW → Seal Top. After sealing the top once, the
+  hovered loop wraps seamlessly forward from the final Seal Top frame back to
+  the post-Seal-Top disk with the finale lensing still active. Each lensing effect contains seven
+  compressed internal **Energy** tiers (the Energy is the artistic intensity
+  of that lensing effect). Pointer
   motion accelerates the active stage clock up to 1.35×, so moving over the
   glyph reaches the later stages sooner while a still pointer keeps the full
   12-second choreography. The slideshow in
@@ -76,7 +82,8 @@ an agent works, a **Pulse Chorus** lights the brain:
   Chaikin-smoothed traced silhouettes transition smoothly into the accretion
   disk across Stage 3 (6-9s) using a liquid soft-threshold alpha blend (paired
   with a subtle equatorial collapse pinch and half-frame bloom smoothing) and
-  rewind on leave. Once the accretion disk forms, Stage 4 ignites
+  continue seamlessly into the loop frames (same liquid blend). Once the
+  accretion disk forms, Stage 4 ignites
   Schrödinger-wave accretion smoke while keeping QDL and GDL active alongside
   it. A small
   exit margin around the glyph hit target prevents hover flicker on edge
@@ -112,7 +119,9 @@ an agent works, a **Pulse Chorus** lights the brain:
     quadrupole tidal shear across the silhouette and subtle Lense-Thirring
     frame-dragging swirl, they bend entire brain lobes into sweeping
     tangential Einstein arcs with luminous theme-derived caustic highlights and
-    heightened prismatic dispersion. During late Stage 2, the orbital wells
+    heightened prismatic dispersion. Each pocket's deflection rolls off
+    smoothly beyond its local core so the gravitational lens bends the folds
+    without ballooning the overall brain silhouette during GDL. During late Stage 2, the orbital wells
     pre-seed `SchrodingerFluid` with pocket-rim micro-vapor so Stage 2
     evaporates seamlessly into Stage 3.
   - **Stage 3 / QGDL 1-7 (seconds 6-9): Quantum Gravity Distortion
@@ -159,10 +168,13 @@ an agent works, a **Pulse Chorus** lights the brain:
     parallax on the accretion ring, rotating interference corona arcs, a
     singularity lock-in shimmer at 12 seconds, stronger theme-derived
     prismatic dispersion, and gleaming white-hot four-point sparks along the
-    ring triggered by stage flashes, holds, and cursor wakes. Leaving the
-    glyph rewinds proportionally (from ~0.45s on a brief graze up to 1.65s from
-    a completed hold, clamped at the full timeline) and seamlessly resumes if
-    the pointer re-enters mid-rewind. Hovering does not suppress the Pulse Chorus or the acceleration /
+    ring triggered by stage flashes, holds, and cursor wakes. Leaving during
+    the loop rapidly reverses the loop from its current frame back to the
+    unsealed open-top disk with the lensing levels held full, then rewinds the
+    twelve-second timeline
+    proportionally (from ~0.45s on a brief graze up to 1.65s from a completed
+    hold, clamped at the full timeline); re-entering mid-rewind resumes from
+    the current loop frame or virtual stage clock without jumping. Hovering does not suppress the Pulse Chorus or the acceleration /
     deceleration fisheye warp: the activity animation, its glyph dimming, and
     the lensing remain active together, with the fisheye applied after the
     pointer lensing in display space. The bloom receives a scaled version of

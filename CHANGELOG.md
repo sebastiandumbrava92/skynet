@@ -66,6 +66,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   motion accelerates the active stage clock up to 1.35×, subtle motion mode
   scales the stage durations proportionally, and leaving still reverses over a
   fixed duration independent of hover time.
+- The **New chat** hover animation continues after its final stage into the
+  40-frame **Infinity Brain** loop (Seal Top → Dual Orbit CCW → Seal Top →
+  Dual Orbit CW → Seal Top). After sealing the top once, the hovered loop
+  wraps seamlessly forward from the final Seal Top frame back to the
+  post-Seal-Top disk with the finale lensing active; leaving rapidly reverses
+  the loop from its current frame back into the unsealed open-top disk and then
+  rewinds the twelve-second stage timeline back to the brain, resuming cleanly
+  if the pointer re-enters mid-rewind. The loop frames are crossfaded with the
+  same liquid alpha blend and cached glow/bloom masks as the brain-to-disk
+  morph.
 - The **New chat** hover lensing animation now crossfades the brain-to-singularity
   slideshow instead of snapping between frames, renders the warped glyph at up
   to 768px with a 96×96 curvature map, fades in stronger theme-derived spectral

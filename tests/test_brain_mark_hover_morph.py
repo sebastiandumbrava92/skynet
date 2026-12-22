@@ -176,12 +176,66 @@ def test_empty_chat_mark_runs_qdl_gdl_qgdl_lensing_with_slideshow(qtbot):
     )
     assert non_empty > 500
 
-    # Leaving rewinds Stage 4 smoke and then the Stage 3 slideshow back toward the brain.
+    # Leaving plays the loop backward first and then rewinds the Stage 4/3
+    # slideshow back toward the brain.
     mark._clear_quantum_pointer()
-    for _ in range(18):
+    mark._tick(1.0 / 30.0)
+    assert warp._rewinding
+    for _ in range(60):
         mark._tick(1.0 / 30.0)
+        if 0 < mark.morph_frame_index() < BRAIN_MORPH_FRAME_COUNT - 1:
+            break
     assert 0 < mark.morph_frame_index() < BRAIN_MORPH_FRAME_COUNT - 1
     mark.hide()
+
+
+def test_empty_chat_mark_renders_singularity_loop_after_stage_four(qtbot):
+    from skynet.ui.chat.empty_mark import EmptyChatMark
+    from skynet.ui.shared.widgets.brain_morph_frames import (
+        BRAIN_MORPH_FRAME_COUNT,
+        INFINITY_LOOP_FRAME_SPAN,
+        brain_infinity_mask_pixmap,
+    )
+
+    mark = EmptyChatMark(size=180, settings={"motion_level": "full"})
+    mark.resize(360, 320)
+    qtbot.addWidget(mark)
+    mark.show()
+    qtbot.wait(10)
+    try:
+        warp = mark.quantum_warp
+        assert warp is not None and warp.available
+        center = QPointF(mark.width() / 2.0, mark.height() / 2.0)
+        mark._update_quantum_pointer(center)
+        warp._dwell_time = warp._max_lensing_dwell() - 1.0 / 30.0
+        mark._tick(1.0 / 30.0)
+        assert mark.loop_position() == 0.0
+        assert mark.animation_frame_index() == BRAIN_MORPH_FRAME_COUNT - 1
+
+        # The 40-frame Infinity Brain loop continues from the accretion-disk frame.
+        warp._loop_position = 12.0
+        assert mark.loop_frame_index() == 12
+        assert mark.loop_progress() == pytest.approx(
+            12.0 / INFINITY_LOOP_FRAME_SPAN)
+        assert mark.morph_frame_index() == BRAIN_MORPH_FRAME_COUNT - 1
+        active_index = BRAIN_MORPH_FRAME_COUNT - 1 + 12
+        assert mark.animation_frame_index() == active_index
+        assert mark._glow_variant_key() == active_index
+        assert (
+            mark._brain_mask(96, 1.0).toImage()
+            == brain_infinity_mask_pixmap(active_index, 96, 1.0).toImage()
+        )
+        loop_img = _render_widget(mark)
+
+        warp._loop_position = 34.0
+        assert mark.animation_frame_index() == BRAIN_MORPH_FRAME_COUNT - 1 + 34
+        assert mark.loop_frame_index() == 34
+        assert _render_widget(mark) != loop_img
+
+        warp._loop_position = 0.0
+        assert mark.animation_frame_index() == BRAIN_MORPH_FRAME_COUNT - 1
+    finally:
+        mark.hide()
 
 
 def test_empty_chat_mark_bloom_follows_slideshow_frame(qtbot):

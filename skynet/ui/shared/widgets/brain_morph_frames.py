@@ -1,11 +1,15 @@
-"""Compact 21-frame brain-to-accretion-disk hover morph SVG assets.
+"""Brain-to-accretion-disk hover morph and Singularity → Infinity loop assets.
 
-Frames match the slideshow reference (slides 0 through 20).  Slides 1-19 are
-traced as plain even-odd silhouettes because the slideshow's nested clip-path
-groups render differently in QtSvg (adding stray tabs below the disk); these
-paths preserve the browser appearance in the app, with one Chaikin smoothing
-pass rounding their traced polygon corners at import time.  The New chat mark
-can crossfade adjacent frames with a cached premultiplied-alpha blend.
+The 21-frame morph matches the slideshow reference (slides 0 through 20).
+Slides 1-19 are traced as plain even-odd silhouettes because the slideshow's
+nested clip-path groups render differently in QtSvg (adding stray tabs below
+the disk); these paths preserve the browser appearance in the app, with one
+Chaikin smoothing pass rounding their traced polygon corners at import time.
+The Infinity Brain loop continues from the final accretion-disk frame through
+Seal Top / Dual Orbit CCW / Seal Top / Dual Orbit CW / Seal Top, wrapping
+forward from the final Seal Top frame back to the post-Seal-Top disk while
+hovered.  The New chat mark can crossfade adjacent frames in either set with a
+cached premultiplied-alpha blend.
 """
 
 from __future__ import annotations
@@ -23,6 +27,10 @@ except ImportError:  # NumPy is optional in Skynet.
     np = None
 
 from skynet.ui.shared.theme import color
+from skynet.ui.shared.widgets.infinity_loop_frames import (
+    INFINITY_LOOP_BOUNCE_START as INFINITY_LOOP_BOUNCE_START,
+    INFINITY_LOOP_FRAMES,
+)
 
 _RAW_BRAIN_MORPH_FRAMES: tuple[str, ...] = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><g fill="currentColor" stroke="none" transform="scale(0.1875)">\n<path fill-rule="evenodd" d="M72 115.704C72 114.991 69.239 109.805 65.865 104.18C60.429 95.116 59.49 94.039 57.615\n94.725C56.452 95.151 52.989 95.5 49.92 95.5C42.137 95.5 35.541 91.404 32.033\n84.393C29.565 79.461 29.403 79.343 25.742 79.798C20.636 80.433 13.779 77.652 10.089\n73.448C6.857 69.768 4.517 62.953 5.368 59.7C5.657 58.596 5.242 56.435 4.446 54.896C2.212\n50.576 2.61 43.854 5.338 39.835C6.623 37.94 7.961 34.625 8.311 32.468C9.076 27.757\n11.501 24.27 16.092 21.281C17.966 20.06 21.213 17.489 23.306 15.566C27.288 11.908 31.887\n10.463 37.106 11.229C38.955 11.5 41.652 10.942 43.811 9.841C47.842 7.786 51.586 7.512\n55.467 8.988C57.259 9.669 59.467 9.6 62.588 8.765C66.474 7.726 67.771 7.808 71.805\n9.347C74.407 10.34 78.828 11.085 81.722 11.019C87.478 10.887 90.011 11.873 94.5\n15.993C96.15 17.507 98.729 19.035 100.232 19.388C104.262 20.334 109.71 25.574 111.058\n29.8C111.706 31.835 113.506 34.85 115.057 36.5C118.424 40.082 120 43.914 120 48.521C120\n50.462 121.039 53.442 122.43 55.492C124.648 58.761 124.859 60.05 124.848 70.286C124.835\n82.862 123.671 86.674 118.785 90.153C117.153 91.315 113.941 92.478 111.647\n92.736C107.694 93.182 107.4 93.447 105.988 97.838C103.986 104.07 99.64 107 92.399\n107L87.094 107L87.686 112C88.259 116.831 88.194 117 85.764 117C83.748 117 83.126 116.381\n82.625 113.875C82.281 112.156 82 109.516 82 108.009C82 105.944 80.884 104.398 77.48\n101.746C72.793 98.095 67 91.458 67 89.74C67 89.191 66.362 89.285 65.559 89.951C64.339\n90.964 65.026 92.632 70.036 100.824C73.291 106.146 76.246 111.963 76.602 113.75C77.201\n116.756 77.053 117 74.625 117C73.142 117 72 116.436 72 115.704ZM98.445 99.75C99.852\n98.513 101.283 96.037 101.626 94.25C102.187 91.328 102.01 90.996 99.875 90.956C98.569\n90.932 95.807 90.308 93.737 89.569C90.549 88.432 89.22 88.448 85.036 89.674C81.359\n90.752 79.172 90.865 76.466 90.118C72.886 89.13 72.854 89.147 74.272 91.283C77.856\n96.681 87.029 101.856 93.194 101.956C94.676 101.98 97.039 100.987 98.445 99.75ZM55.057\n90.001C57.013 89.457 59.855 87.717 61.372 86.134L64.13 83.255L62.462 77.516C60.954\n72.328 60.943 71.629 62.347 70.225C64.477 68.095 67 70.216 67 74.137C67 76.036 68.176\n78.312 70.423 80.765C73.649 84.285 74.193 84.5 79.857 84.5C85.155 84.5 86.235 84.149\n88.956 81.542C90.898 79.682 92.267 77.185 92.646 74.811C93.415 70.006 95.492 68.064\n97.605 70.176C98.87 71.441 98.922 72.426 97.932 76.357C97.284 78.929 96.359 81.278\n95.877 81.576C93.802 82.859 95.108 85 97.966 85C99.597 85 102.472 85.734 104.355\n86.632C108.739 88.723 113.868 87.834 117.065 84.431C119.437 81.906 119.515 81.349\n118.967 71C118.894 69.625 119.15 67.259 119.535 65.742C119.937 64.162 119.707 61.707\n118.998 59.994L117.759 57.004L114.401 59.953C110.564 63.322 104.721 64.844 102.548\n63.04C100.415 61.269 101.713 59.277 105.457 58.574C109.497 57.816 113.65 53.869 114.506\n49.974C115.31 46.312 112.751 40.74 109.455 38.976C108.105 38.253 107 36.824 107\n35.799C107 29.847 101.443 23.995 95.8 24.004C91.609 24.011 87.207 27.579 85.865\n32.056C83.749 39.117 79.125 38.491 80.464 31.325C80.962 28.657 82.505 26.226 85.565\n23.29L89.952 19.08L87.753 17.54C85.412 15.9 81.755 15.65 78.533 16.91C77.22 17.423\n75.058 16.904 72.033 15.349C69.258 13.923 66.645 13.25 65.296 13.614C63.309 14.151\n63.225 14.421 64.447 16.355C66.762 20.015 67.277 24.526 65.544 25.963C63.528 27.637 61\n25.717 61 22.512C61 19.3 57.524 15.328 53.57 14.023C50.879 13.135 49.439 13.208 46.652\n14.372C43.288 15.778 40 20.205 40 23.328C40 25.421 37.667 27.03 36.067 26.041C35.064\n25.421 34.873 23.943 35.349 20.474L35.996 15.751L32.748 16.364C30.882 16.716 28.224\n18.39 26.5 20.298C24.85 22.124 22.02 24.216 20.21 24.947C17.001 26.243 14 29.401 14\n31.482C14 32.053 15.462 32.515 17.25 32.51C19.79 32.502 20.5 32.919 20.5 34.417C20.5\n35.788 19.268 36.744 16.168 37.777C5.288 41.404 5.503 55.27 16.485 58.207C19.747 59.08\n21 59.921 21 61.239C21 63.73 18.497 64.488 14.412 63.234C10.272 61.964 9.88 63.452\n13.019 68.531C15.432 72.435 21.949 75.39 26.123 74.473C28.427 73.967 29.173 73.06 30.073\n69.675C31.639 63.783 34.794 59 37.113 59C40.083 59 40.415 61.52 37.895 64.929C36.343\n67.027 35.501 69.809 35.226 73.747C34.725 80.906 37.346 85.404 43.97 88.75C48.979 91.28\n50.026 91.398 55.057 90.001ZM78.038 73.546C76.497 71.688 78.112 60.448 81.049\n52.598C84.436 43.545 94.26 35.627 99.575 37.667C102.578 38.819 101.122 41.89 97.053\n42.986C94.511 43.67 92.008 45.375 90.023 47.774C86.479 52.058 83 62.279 83 68.405C83\n74.08 80.571 76.597 78.038 73.546ZM46.143 70.672C44.767 69.014 46.183 63.56 48.717\n60.76C51.114 58.112 55.372 56 58.315 56C61.656 56 65.72 52.553 66.484 49.071C67.241\n45.626 69.355 44.518 71.118 46.642C74.405 50.603 66.574 61 60.302 61C56.393 61 52.09\n63.781 51.377 66.768C50.215 71.632 48.192 73.141 46.143 70.672ZM20.25 50.338C19.562\n50.06 19 48.979 19 47.936C19 45.97 19.936 45.61 27.833 44.538C33.107 43.822 40.652\n40.107 43.897 36.628C45.216 35.214 46.841 31.907 47.508 29.279C48.416 25.704 49.194 24.5\n50.597 24.5C54.955 24.5 53.359 33.174 47.849 39.434C42.984 44.962 36.613 48.416 28.526\n49.911C22.166 51.086 22.112 51.089 20.25 50.338Z"/>\n</g></svg>',
@@ -131,9 +139,22 @@ BRAIN_MORPH_FRAMES: tuple[str, ...] = tuple(
 
 BRAIN_MORPH_FRAME_COUNT = len(BRAIN_MORPH_FRAMES)
 
-_MORPH_MASK_CACHE: OrderedDict[tuple[int, int, float], QPixmap] = OrderedDict()
+INFINITY_LOOP_FRAME_COUNT = len(INFINITY_LOOP_FRAMES)
+INFINITY_LOOP_FRAME_SPAN = INFINITY_LOOP_FRAME_COUNT - 1
+
+# Full Infinity Brain slideshow: the 21 brain-to-disk frames followed by the
+# remaining 39 loop frames.  Loop frame 0 is the same open-top accretion disk
+# as brain frame 20, loop frame 7 finishes Seal Top, and loop frame 39 closes
+# back onto that same sealed two-hole disk frame.
+BRAIN_INFINITY_FRAMES: tuple[str, ...] = (
+    BRAIN_MORPH_FRAMES + tuple(INFINITY_LOOP_FRAMES[1:]))
+BRAIN_INFINITY_FRAME_COUNT = len(BRAIN_INFINITY_FRAMES)
+
+_MORPH_MASK_CACHE: OrderedDict[
+    tuple[str, int, int, float], QPixmap] = OrderedDict()
 _MORPH_CACHE_LIMIT = 96
-_MORPH_BLEND_CACHE: OrderedDict[tuple[int, int, int, int, float], QPixmap] = OrderedDict()
+_MORPH_BLEND_CACHE: OrderedDict[
+    tuple[str, int, int, int, int, float], QPixmap] = OrderedDict()
 _MORPH_BLEND_CACHE_LIMIT = 24
 
 
@@ -154,22 +175,23 @@ def _soften_alpha_field(alpha, passes=2):
     return field
 
 
-def brain_morph_mask_pixmap(
+def _mask_pixmap_for(
+    frames: tuple[str, ...],
+    tag: str,
     frame_index: int,
-    size: int = 24,
-    dpr: float = 1.0,
+    size: int,
+    dpr: float,
 ) -> QPixmap:
-    """Render one hover-morph frame as an LRU-cached alpha mask pixmap."""
-    idx = max(0, min(BRAIN_MORPH_FRAME_COUNT - 1, int(frame_index)))
+    idx = max(0, min(len(frames) - 1, int(frame_index)))
     px_size = max(1, int(size))
     scale = max(1.0, round(float(dpr), 2))
-    key = (idx, px_size, scale)
+    key = (tag, idx, px_size, scale)
     cached = _MORPH_MASK_CACHE.get(key)
     if cached is not None:
         _MORPH_MASK_CACHE.move_to_end(key)
         return cached
     tint = str(color("text"))
-    svg = BRAIN_MORPH_FRAMES[idx].replace("currentColor", tint)
+    svg = frames[idx].replace("currentColor", tint)
     renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
     pixel_side = max(1, round(px_size * scale))
     pixmap = QPixmap(pixel_side, pixel_side)
@@ -185,31 +207,33 @@ def brain_morph_mask_pixmap(
     return pixmap
 
 
-def brain_morph_blend_pixmap(
+def _blend_pixmap_for(
+    frames: tuple[str, ...],
+    tag: str,
     frame_a: int,
     frame_b: int,
     blend: float,
-    size: int = 24,
-    dpr: float = 1.0,
+    size: int,
+    dpr: float,
 ) -> QPixmap:
-    """Return a linear crossfade between two adjacent morph frames."""
-    first = max(0, min(BRAIN_MORPH_FRAME_COUNT - 1, int(frame_a)))
-    second = max(0, min(BRAIN_MORPH_FRAME_COUNT - 1, int(frame_b)))
+    last = len(frames) - 1
+    first = max(0, min(last, int(frame_a)))
+    second = max(0, min(last, int(frame_b)))
     amount = max(0.0, min(1.0, float(blend)))
     px_size = max(1, int(size))
     scale = max(1.0, round(float(dpr), 2))
     if amount <= 0.001:
-        return brain_morph_mask_pixmap(first, px_size, scale)
+        return _mask_pixmap_for(frames, tag, first, px_size, scale)
     if amount >= 0.999:
-        return brain_morph_mask_pixmap(second, px_size, scale)
+        return _mask_pixmap_for(frames, tag, second, px_size, scale)
     step = round(amount * 32.0)
-    key = (first, second, px_size, scale, step / 32.0)
+    key = (tag, first, second, px_size, scale, step / 32.0)
     cached = _MORPH_BLEND_CACHE.get(key)
     if cached is not None:
         _MORPH_BLEND_CACHE.move_to_end(key)
         return cached
-    first_pixmap = brain_morph_mask_pixmap(first, px_size, scale)
-    second_pixmap = brain_morph_mask_pixmap(second, px_size, scale)
+    first_pixmap = _mask_pixmap_for(frames, tag, first, px_size, scale)
+    second_pixmap = _mask_pixmap_for(frames, tag, second, px_size, scale)
     if np is None:
         return first_pixmap if amount < 0.5 else second_pixmap
     first_image = first_pixmap.toImage().convertToFormat(
@@ -227,7 +251,7 @@ def brain_morph_blend_pixmap(
     b = np.frombuffer(
         second_image.constBits(), dtype=np.uint8,
         count=width * height * 4).reshape(height, width, 4)
-    t = np.float32(key[4])
+    t = np.float32(key[5])
     inv_t = np.float32(1.0) - t
     # Liquid silhouette morph: blur adjacent alpha masks slightly, interpolate
     # the softened coverage fields, and remap through an anti-aliased smoothstep
@@ -267,3 +291,48 @@ def brain_morph_blend_pixmap(
         _MORPH_BLEND_CACHE.popitem(last=False)
     _MORPH_BLEND_CACHE[key] = pixmap
     return pixmap
+
+
+def brain_morph_mask_pixmap(
+    frame_index: int,
+    size: int = 24,
+    dpr: float = 1.0,
+) -> QPixmap:
+    """Render one brain-to-disk morph frame as an LRU-cached mask pixmap."""
+    return _mask_pixmap_for(
+        BRAIN_MORPH_FRAMES, "morph", frame_index, size, dpr)
+
+
+def brain_morph_blend_pixmap(
+    frame_a: int,
+    frame_b: int,
+    blend: float,
+    size: int = 24,
+    dpr: float = 1.0,
+) -> QPixmap:
+    """Return a liquid crossfade between two brain-to-disk morph frames."""
+    return _blend_pixmap_for(
+        BRAIN_MORPH_FRAMES, "morph", frame_a, frame_b, blend, size, dpr)
+
+
+def brain_infinity_mask_pixmap(
+    frame_index: int,
+    size: int = 24,
+    dpr: float = 1.0,
+) -> QPixmap:
+    """Render one combined V8 brain-to-infinity frame as a cached pixmap."""
+    return _mask_pixmap_for(
+        BRAIN_INFINITY_FRAMES, "infinity", frame_index, size, dpr)
+
+
+def brain_infinity_blend_pixmap(
+    frame_a: int,
+    frame_b: int,
+    blend: float,
+    size: int = 24,
+    dpr: float = 1.0,
+) -> QPixmap:
+    """Return a liquid crossfade between two combined V8 frames."""
+    return _blend_pixmap_for(
+        BRAIN_INFINITY_FRAMES, "infinity", frame_a, frame_b,
+        blend, size, dpr)
