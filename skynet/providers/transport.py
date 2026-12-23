@@ -604,7 +604,12 @@ def _redirect_request_pooled(request, status, new_url):
 
 def pooled_open_safely(request, timeout, proxy_url="", *, on_connection=None):
     """Open a request with credential-safe redirects and keep-alive pooling."""
-    if proxy_url or urllib.request.getproxies():
+    proxies = urllib.request.getproxies()
+    has_proxy = bool(proxy_url) or any(
+        value for scheme, value in proxies.items()
+        if str(scheme).lower() != "no" and value
+    )
+    if has_proxy:
         return open_safely(
             request, timeout, proxy_url=proxy_url, on_connection=on_connection)
     current = request

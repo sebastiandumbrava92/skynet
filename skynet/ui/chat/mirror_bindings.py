@@ -53,13 +53,16 @@ class MirrorViewBinding:
         self._refresh_pending = False
 
     def is_visible_active(self):
+        window = self.window
+        if window is None:
+            return False
         try:
-            return bool(self.window.isVisible() and not self.window.isMinimized())
+            return bool(window.isVisible() and not window.isMinimized())
         except RuntimeError:
             return False
 
     def _schedule_refresh(self):
-        if self._refresh_pending:
+        if self._refresh_pending or self.window is None:
             return
         self._refresh_pending = True
         QTimer.singleShot(0, self.window, self._flush_scheduled)
@@ -79,7 +82,9 @@ class MirrorViewBinding:
         kind = event.kind
         payload = event.payload
         if kind == "chat_deleted":
-            self.window.close()
+            window = self.window
+            if window is not None:
+                window.close()
             return
         if kind == "turn_updated":
             return

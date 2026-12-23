@@ -394,4 +394,10 @@ class MirrorWindow(QDialog):
         self.controller.window_closed(self.chat_id, self)
         self.closed.emit(self.chat_id)
         super().closeEvent(event)
+        # Break the reference cycles through this window so it can be
+        # released promptly once Qt processes deleteLater().
+        self.host.mirror_window = None
+        self.host.mirror_binding = None
+        self.binding.window = None
+        self.view.parent = None
         self.deleteLater()

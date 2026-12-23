@@ -238,7 +238,7 @@ class ShellChromeMixin:
                                 except RuntimeError:
                                     continue
                         _restore_scrolls()
-                        QTimer.singleShot(0, host, _restore_scrolls)
+                        QTimer.singleShot(0, self.parent, _restore_scrolls)
         # Always synchronise palette, swatch state, and generated glyphs. A
         # page or window can be built from a palette and then re-enter the same
         # theme name (for example after restoring a profile); skipping this
