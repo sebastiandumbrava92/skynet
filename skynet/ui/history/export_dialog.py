@@ -29,7 +29,11 @@ from skynet.chat import (
     write_training_jsonl,
 )
 from skynet.platform.files import write_private_text
-from skynet.ui.shared.widgets.components import label, theme_icon_label
+from skynet.ui.shared.widgets.components import (
+    clear_dialog_button_icons,
+    label,
+    theme_icon_label,
+)
 from skynet.ui.shared.widgets.selectors import Dropdown
 from skynet.ui.shared.window_chrome import install_window_chrome
 
@@ -242,6 +246,7 @@ class HistoryExportDialog(QDialog):
         export_button = buttons.button(QDialogButtonBox.StandardButton.Save)
         export_button.setText("Export…")
         export_button.setObjectName("primary")
+        clear_dialog_button_icons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
@@ -547,6 +552,7 @@ class HistoryBatchExportMixin:
             box.setDetailedText(details)
         open_button = box.addButton("Show folder", QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Ok)
+        clear_dialog_button_icons(box)
         box.exec()
         if box.clickedButton() is open_button:
             self._open_export_folder(summary.path)

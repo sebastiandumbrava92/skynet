@@ -6,9 +6,11 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
+    QDialogButtonBox,
+    QMessageBox,
     QPushButton,
     QWidget,
 )
@@ -19,6 +21,12 @@ from skynet.ui.shared.theme import (
     icon_pixmap,
     mode_icon,
 )
+
+
+def clear_dialog_button_icons(buttons: QDialogButtonBox | QMessageBox) -> None:
+    """Strip platform-provided standard icons from dialog action buttons."""
+    for button in buttons.buttons():
+        button.setIcon(QIcon())
 
 
 def copy_with_feedback(text, button=None, timeout=1200):

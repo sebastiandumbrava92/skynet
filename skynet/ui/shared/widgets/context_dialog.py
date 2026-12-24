@@ -4,7 +4,7 @@ from math import ceil
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QFontDatabase, QIcon
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -33,7 +33,11 @@ from skynet.ui.shared.widgets.attachments import (
     attachment_size,
     format_size,
 )
-from skynet.ui.shared.widgets.components import label, theme_icon_label
+from skynet.ui.shared.widgets.components import (
+    clear_dialog_button_icons,
+    label,
+    theme_icon_label,
+)
 from skynet.ui.shared.window_chrome import install_window_chrome
 
 
@@ -125,8 +129,7 @@ class ContextDialog(QDialog):
         )
         self.ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.ok_button.setObjectName("primary")
-        for button in buttons.buttons():
-            button.setIcon(QIcon())
+        clear_dialog_button_icons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         footer.addWidget(buttons)

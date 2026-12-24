@@ -1571,3 +1571,60 @@ def test_attach_dialog_buttons_have_no_icons(qtbot, tmp_path):
         for box in boxes
         for button in box.buttons()
     )
+
+
+def test_export_dialog_buttons_have_no_icons(qtbot):
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from skynet.ui.history.export_dialog import HistoryExportDialog
+
+    dialog = HistoryExportDialog(
+        None,
+        scopes=[("All conversations", "all", [])],
+        default_scope="all",
+    )
+    qtbot.addWidget(dialog)
+    boxes = dialog.findChildren(QDialogButtonBox)
+
+    assert boxes
+    assert all(
+        button.icon().isNull()
+        for box in boxes
+        for button in box.buttons()
+    )
+
+
+def test_skynet_style_suppresses_platform_dialog_button_icons(qtbot):
+    from PySide6.QtWidgets import QStyle
+
+    from skynet.ui.shared.theme import SkynetStyle
+
+    style = SkynetStyle("Fusion")
+    for pixmap in (
+        QStyle.StandardPixmap.SP_DialogOkButton,
+        QStyle.StandardPixmap.SP_DialogCancelButton,
+        QStyle.StandardPixmap.SP_DialogSaveButton,
+        QStyle.StandardPixmap.SP_DialogCloseButton,
+    ):
+        assert style.standardIcon(pixmap).isNull()
+
+
+def test_clear_dialog_button_icons_strips_platform_glyphs(qtbot):
+    from PySide6.QtGui import QColor, QIcon, QPixmap
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from skynet.ui.shared.widgets.components import clear_dialog_button_icons
+
+    box = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+    )
+    qtbot.addWidget(box)
+    pixmap = QPixmap(12, 12)
+    pixmap.fill(QColor("#ff0000"))
+    for button in box.buttons():
+        button.setIcon(QIcon(pixmap))
+    assert all(not button.icon().isNull() for button in box.buttons())
+
+    clear_dialog_button_icons(box)
+
+    assert all(button.icon().isNull() for button in box.buttons())

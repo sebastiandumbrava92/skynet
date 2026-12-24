@@ -19,6 +19,7 @@ from skynet.ui.shared.widgets.components import (
     BrandOrb,
     card_heading,
     card_layout,
+    clear_dialog_button_icons,
     label,
     scrollable,
     theme_icon_label,
@@ -75,6 +76,7 @@ class AboutDialog(QDialog):
         about_note.setWordWrap(True)
         layout.addWidget(about_note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        clear_dialog_button_icons(buttons)
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
         layout.addWidget(buttons)
@@ -112,6 +114,7 @@ class UsageDialog(QDialog):
         self._content_scroll = None
         self._build_content(root)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        clear_dialog_button_icons(buttons)
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
         root.addWidget(buttons)

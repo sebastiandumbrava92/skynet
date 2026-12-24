@@ -8,7 +8,12 @@ from skynet.ui.shared.widgets.buttons import DismissButton as DismissButton
 from skynet.ui.shared.widgets.buttons import GlyphButton as GlyphButton
 from skynet.ui.shared.widgets.buttons import MenuGlyphButton as MenuGlyphButton
 from skynet.ui.shared.widgets.buttons import SubmitButton as SubmitButton
-from skynet.ui.shared.widgets.buttons import copy_with_feedback as copy_with_feedback
+from skynet.ui.shared.widgets.buttons import (
+    clear_dialog_button_icons as clear_dialog_button_icons,
+)
+from skynet.ui.shared.widgets.buttons import (
+    copy_with_feedback as copy_with_feedback,
+)
 from skynet.ui.shared.widgets.buttons import (
     release_focus_before_removal as release_focus_before_removal,
 )
@@ -64,6 +69,7 @@ __all__ = [
     "badge",
     "card_heading",
     "card_layout",
+    "clear_dialog_button_icons",
     "copy_with_feedback",
     "event_kind",
     "human_bytes",

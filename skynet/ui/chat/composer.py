@@ -35,7 +35,13 @@ from skynet.ui.shared.widgets.attachments import (
     attachment_size,
     format_size,
 )
-from skynet.ui.shared.widgets.components import DismissButton, ElidedLabel, label, set_theme_icon
+from skynet.ui.shared.widgets.components import (
+    DismissButton,
+    ElidedLabel,
+    clear_dialog_button_icons,
+    label,
+    set_theme_icon,
+)
 from skynet.ui.shared.widgets.dialogs import ContextDialog
 
 ATTACHMENT_CARD_WIDTH = 112
@@ -627,6 +633,7 @@ class ComposerFeature:
             tabs.addTab(preview, file.get('path', 'Attachment'))
         layout.addWidget(tabs)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        clear_dialog_button_icons(close)
         close.rejected.connect(dialog.reject)
         layout.addWidget(close)
         dialog.exec()

@@ -41,6 +41,7 @@ from skynet.ui.shared.widgets.components import (
     ElidedLabel,
     badge,
     card_layout,
+    clear_dialog_button_icons,
     label,
     scrollable,
     section_heading,
@@ -627,6 +628,7 @@ class ModelsFeature:
         form.addRow("Model name", model)
         layout.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        clear_dialog_button_icons(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(False)
@@ -695,6 +697,7 @@ class ModelsFeature:
             refresh.clicked.connect(lambda: self.actions.detect_model_system(profile, model))
             layout.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        clear_dialog_button_icons(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)

@@ -425,6 +425,26 @@ class SkynetStyle(QProxyStyle):
             return 0
         return super().styleHint(hint, option, widget, returnData)
 
+    _DIALOG_BUTTON_ICONS = frozenset({
+        QStyle.StandardPixmap.SP_DialogOkButton,
+        QStyle.StandardPixmap.SP_DialogCancelButton,
+        QStyle.StandardPixmap.SP_DialogHelpButton,
+        QStyle.StandardPixmap.SP_DialogOpenButton,
+        QStyle.StandardPixmap.SP_DialogSaveButton,
+        QStyle.StandardPixmap.SP_DialogCloseButton,
+        QStyle.StandardPixmap.SP_DialogApplyButton,
+        QStyle.StandardPixmap.SP_DialogResetButton,
+        QStyle.StandardPixmap.SP_DialogDiscardButton,
+        QStyle.StandardPixmap.SP_DialogYesButton,
+        QStyle.StandardPixmap.SP_DialogNoButton,
+    })
+
+    def standardIcon(self, standard_pixmap, option=None, widget=None):
+        """Keep platform-themed dialog glyphs out of our action buttons."""
+        if standard_pixmap in self._DIALOG_BUTTON_ICONS:
+            return QIcon()
+        return super().standardIcon(standard_pixmap, option, widget)
+
     def polish(self, widget):
         # Focus is reserved for text entry; all other controls stay out of the
         # focus chain so Tab cannot move through the pointer-driven interface.

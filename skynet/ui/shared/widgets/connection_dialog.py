@@ -6,7 +6,6 @@ from typing import ClassVar
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -22,7 +21,11 @@ from PySide6.QtWidgets import (
 
 from skynet.ui.shared.theme import color as theme_color
 from skynet.ui.shared.theme import icon, provider_icon
-from skynet.ui.shared.widgets.components import label, theme_icon_label
+from skynet.ui.shared.widgets.components import (
+    clear_dialog_button_icons,
+    label,
+    theme_icon_label,
+)
 from skynet.ui.shared.widgets.confirm_dialog import confirm_action
 from skynet.ui.shared.widgets.selectors import Dropdown, compact_dropdown
 from skynet.ui.shared.window_chrome import install_window_chrome
@@ -424,8 +427,7 @@ class ConnectionDialog(QDialog):
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save
         )
         buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("primary")
-        for button in buttons.buttons():
-            button.setIcon(QIcon())
+        clear_dialog_button_icons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
