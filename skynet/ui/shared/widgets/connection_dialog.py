@@ -6,6 +6,7 @@ from typing import ClassVar
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -391,6 +392,7 @@ class ConnectionForm(QWidget):
 class ConnectionDialog(QDialog):
     def __init__(self, parent=None, existing=None):
         super().__init__(parent)
+        self.setObjectName("connectionDialog")
         self.setWindowTitle("Connection settings")
         self.setMinimumWidth(500)
         root = QVBoxLayout(self)
@@ -422,6 +424,8 @@ class ConnectionDialog(QDialog):
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save
         )
         buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("primary")
+        for button in buttons.buttons():
+            button.setIcon(QIcon())
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)

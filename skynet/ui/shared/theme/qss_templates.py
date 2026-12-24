@@ -94,6 +94,7 @@ QPushButton#attachmentClear { background: transparent; color: $text_faint; borde
 QPushButton#attachmentClear:hover { color: $text; background: $surface_raised; border-color: $border; }
 QLabel#attachmentBadge { background: $accent; color: $accent_text; border: 2px solid $surface_alt; border-radius: 9px; font-size: 9px; font-weight: 700; }
 QDialog#contextDialog { background: $sidebar; }
+QDialog#connectionDialog { background: $sidebar; }
 QFrame#contextPreviewPane { background: $surface; border: 1px solid $border; border-radius: 10px; }
 QLabel#contextPreviewName { color: $text; font-size: 12px; font-weight: 600; }
 QLabel#contextPreviewMeta { color: $text_faint; font-size: 10px; }
