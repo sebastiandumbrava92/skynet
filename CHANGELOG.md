@@ -126,6 +126,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cursor. QGDL wave blur uses a downsampled fast path that preserves its look
   at lower frame cost.
 
+### Fixed
+
+- Clicking or dragging the client-side title bar no longer leaves Qt's left
+  mouse button stuck down after the compositor takes over the pointer grab.
+  Hover and click interaction with the **New chat** brain animation (and the
+  rest of the window content) now works immediately without clicking inside
+  the window first. The title bar starts the move through Qt's
+  `QWindow.startSystemMove` while handling the press, keeping the press
+  position as the move origin and letting Qt process the release it
+  previously missed.
+
 ### Changed
 
 - The logo is now permanently the **brain**; the old change-brand-icon picker

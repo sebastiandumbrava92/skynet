@@ -188,6 +188,46 @@ def test_title_bar_starts_the_move_on_press_with_the_press_position(qtbot, monke
     assert fake.handle.calls == 0
 
 
+def test_x11_start_system_move_goes_through_qt(qtbot, monkeypatch):
+    """Qt must dispatch the move so it can recover from the compositor grab.
+
+    Sending ``_NET_WM_MOVERESIZE`` over Xlib bypasses Qt's system-move state:
+    the compositor consumes the release and Qt leaves the left button stuck
+    down, blocking hover on the New chat brain until the next click.
+    """
+    from PySide6.QtCore import QPoint
+
+    from skynet.ui.shared import window_chrome
+
+    class _FakeHandle:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def startSystemMove(self) -> bool:
+            self.calls += 1
+            return True
+
+    class _FakeWindow:
+        def __init__(self) -> None:
+            self.handle = _FakeHandle()
+
+        def windowHandle(self):
+            return self.handle
+
+    fake = _FakeWindow()
+    monkeypatch.setattr(window_chrome, "_x11_library", lambda: object())
+    monkeypatch.setattr(window_chrome, "_x11_display", lambda: object())
+    monkeypatch.setattr(
+        window_chrome, "_x11_pointer_state", lambda: (1 << 8, 100, 100))
+    assert window_chrome._x11_start_system_move(fake, QPoint(100, 100)) is True
+    assert fake.handle.calls == 1
+
+    monkeypatch.setattr(
+        window_chrome, "_x11_pointer_state", lambda: (0, 100, 100))
+    assert window_chrome._x11_start_system_move(fake, QPoint(100, 100)) is None
+    assert fake.handle.calls == 1
+
+
 def test_title_bar_falls_back_to_qt_when_x11_cannot_start(qtbot, monkeypatch):
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtWidgets import QWidget
