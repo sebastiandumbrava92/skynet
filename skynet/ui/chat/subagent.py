@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from skynet.chat.subagent import visible_scrollbar_width
+from skynet.chat import visible_scrollbar_width
 from skynet.domain.chat_data import transcript_execution_steps
 from skynet.domain.status import (
     SUBAGENT_ACTIVE_STATUSES as _ACTIVE,

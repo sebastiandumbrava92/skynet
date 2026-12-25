@@ -37,6 +37,7 @@ _LAZY_EXPORTS = {
     "ChatSession": "skynet.chat.session",
     "ChatSessionRegistry": "skynet.chat.session",
     "SessionEvent": "skynet.chat.session",
+    "visible_scrollbar_width": "skynet.chat.subagent",
     "ExportSummary": "skynet.chat.training_export",
     "TrainingExportOptions": "skynet.chat.training_export",
     "training_record": "skynet.chat.training_export",

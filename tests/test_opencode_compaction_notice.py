@@ -264,3 +264,68 @@ def test_import_projects_server_compaction_messages():
     assert messages[1]["status"] == "completed"
     assert messages[1]["reason"] == "auto"
     assert messages[1]["server_message_id"] == "m2"
+
+
+def test_runtime_does_not_reopen_a_finished_compaction_on_late_running_event():
+    harness = _CompactionHarness()
+    harness._on_session_compaction("r1", {
+        "id": "msg_c3",
+        "state": "running",
+        "reason": "auto",
+    })
+    harness._on_session_compaction("r1", {
+        "id": "msg_c3",
+        "state": "completed",
+        "summary": "Final summary",
+        "reason": "auto",
+        "finished": 15.0,
+    })
+    renders = harness.renders
+    events = len(harness.events)
+
+    harness._on_session_compaction("r1", {
+        "id": "msg_c3",
+        "state": "running",
+        "summary": "Stale partial",
+        "reason": "auto",
+    })
+
+    notice = harness.chats[0]["messages"][0]
+    assert notice["status"] == "completed"
+    assert notice["content"] == "Final summary"
+    assert harness.renders == renders
+    assert len(harness.events) == events
+
+
+def test_merge_keeps_finished_local_compaction_over_stale_running_server_copy():
+    from skynet.providers.opencode.session_merge import reconcile_session_messages
+
+    local = [{
+        "role": "compaction",
+        "content": "Final summary",
+        "status": "failed",
+        "reason": "auto",
+        "error": "Stopped by user",
+        "aborted": True,
+        "completed": 20.0,
+        "server_message_id": "msg_c4",
+    }]
+    server = [{
+        "role": "compaction",
+        "content": "Partial",
+        "status": "running",
+        "reason": "manual",
+        "server_message_id": "msg_c4",
+        "server_complete": False,
+    }]
+
+    result = reconcile_session_messages(local, server)
+
+    assert len(result.messages) == 1
+    merged = result.messages[0]
+    assert merged["status"] == "failed"
+    assert merged["content"] == "Final summary"
+    assert merged["reason"] == "auto"
+    assert merged["error"] == "Stopped by user"
+    assert merged["aborted"] is True
+    assert merged["completed"] == 20.0

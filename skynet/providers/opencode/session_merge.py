@@ -337,7 +337,8 @@ def _merge_local_ui(server, local):
     if (server.get("role") == "compaction"
             and server.get("status") == "running"
             and local.get("status") in ("completed", "failed")):
-        for key in ("status", "completed", "error", "aborted"):
+        for key in ("content", "status", "completed", "error", "aborted",
+                    "reason"):
             if key in local:
                 merged[key] = local[key]
     _merge_tool_events(merged, local, server)

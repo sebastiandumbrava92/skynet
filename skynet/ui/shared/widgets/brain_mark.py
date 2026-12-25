@@ -1379,7 +1379,7 @@ def _hull_path():
 
 
 
-_GLINT_SPRITE_CACHE = {}
+_GLINT_SPRITE_CACHE: dict[tuple, QPixmap] = {}
 _GLINT_SPRITE_PIXELS = 64
 _STAR_ROTATION_STEPS = 12
 

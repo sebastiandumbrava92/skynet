@@ -125,7 +125,7 @@ def test_brain_mark_glyph_stays_ambient_and_waves_use_signal_color(qtbot):
     from PySide6.QtGui import QColor
 
     from skynet.ui.shared import theme
-    from skynet.ui.shared.widgets.brain_mark import BrainMark, _MAX_ACTIVITY
+    from skynet.ui.shared.widgets.brain_mark import _MAX_ACTIVITY, BrainMark
 
     original = theme.theme_name()
     mark = BrainMark(settings={"motion_level": "full"})

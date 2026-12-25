@@ -7,7 +7,6 @@ from PySide6.QtWidgets import QPushButton, QWidget
 
 from skynet.ui.shared.theme import color, icon
 
-
 MIRROR_GLYPH_SIZE = 33
 MIRROR_GLYPH_RIGHT_MARGIN = 16
 MIRROR_GLYPH_BOTTOM_MARGIN = 24

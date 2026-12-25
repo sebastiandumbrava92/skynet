@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QEnterEvent, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QWidget
-
-import pytest
 
 from skynet.ui.shared.widgets.brain_mark import BrainMark
 from skynet.ui.shared.widgets.brain_morph_frames import (
@@ -241,7 +240,6 @@ def test_empty_chat_mark_renders_singularity_loop_after_stage_four(qtbot):
 def test_empty_chat_mark_bloom_follows_slideshow_frame(qtbot):
     from skynet.ui.chat.empty_mark import EmptyChatMark
     from skynet.ui.shared.theme import brain_mask_pixmap
-    from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.brain_morph_frames import (
         brain_morph_mask_pixmap,
     )
@@ -449,7 +447,6 @@ def test_empty_chat_mark_renders_polish_on_light_and_dark_themes(qtbot):
 
     from skynet.ui.chat.empty_mark import EmptyChatMark
     from skynet.ui.shared import theme
-    from skynet.ui.shared.widgets import quantum_warp
 
     original_theme = theme.theme_name()
     renders = {}

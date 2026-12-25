@@ -223,7 +223,7 @@ class ChatGenerationMixin:
                 return message
         return None
 
-    def _on_session_compaction(self, request_id, event):
+    def _on_session_compaction(self, request_id, event):  # noqa: C901 - event state fan-out
         """Show OpenCode's automatic context compaction in the transcript."""
         host = self.host
         request = self.requests.get(request_id)
@@ -250,6 +250,11 @@ class ChatGenerationMixin:
         aborted = bool(event.get("aborted"))
         finished = event.get("finished")
         message = self._find_session_compaction_message(chat, compaction_id)
+        if (message is not None and state == "running"
+                and message.get("status") in ("completed", "failed")):
+            # A late/duplicate running delta must not reopen a compaction that
+            # already finished locally (mirrors the session-merge precedence).
+            return
         created = message is None
         previous_status = None if created else message.get("status")
         if created:

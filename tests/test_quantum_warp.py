@@ -923,8 +923,8 @@ def test_slideshow_morphs_only_in_stage_three_before_qgdl_smoke():
 
 def test_singularity_infinity_loop_frames_continue_brain_morph(qtbot):
     from skynet.ui.shared.widgets.brain_morph_frames import (
-        BRAIN_INFINITY_FRAMES,
         BRAIN_INFINITY_FRAME_COUNT,
+        BRAIN_INFINITY_FRAMES,
         BRAIN_MORPH_FRAME_COUNT,
         INFINITY_LOOP_BOUNCE_START,
         INFINITY_LOOP_FRAME_COUNT,
@@ -1058,7 +1058,6 @@ def test_pointer_motion_accelerates_stage_clock():
 
 
 def test_lensing_light_adds_themed_ring_without_changing_alpha():
-    from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor, QImage
 
     from skynet.ui.shared.widgets import quantum_warp
@@ -1101,8 +1100,8 @@ def test_lensing_light_adds_themed_ring_without_changing_alpha():
         quantum_warp._GDL_THETA_E_MAX
         / (2.0 * BUFFER_WORLD_HALF) * (size - 1))
     shear = 1.0 + quantum_warp._GDL_POCKET_SHEAR * 1.0
-    x = int(round(center + radius * math.sqrt(shear)))
-    y = int(round(center))
+    x = round(center + radius * math.sqrt(shear))
+    y = round(center)
     assert int(after[y, x, :3].astype(np.int16).sum()) > int(
         before[y, x, :3].astype(np.int16).sum()) + 20
     # Far corners stay untouched.
@@ -1593,7 +1592,6 @@ def test_empty_chat_mark_lensing_stages_and_smooth_return(qtbot):
     from skynet.ui.chat.empty_mark import EmptyChatMark
     from skynet.ui.shared import theme
     from skynet.ui.shared.widgets import brain_mark as brain_mark_module
-    from skynet.ui.shared.widgets import quantum_warp
     from skynet.ui.shared.widgets.brain_morph_frames import (
         BRAIN_MORPH_FRAME_COUNT,
     )

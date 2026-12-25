@@ -29,7 +29,10 @@ from skynet.ui.settings.controls import FeatureToggleRow
 from skynet.ui.shared.audio_capture import MicrophoneTester, list_input_devices
 from skynet.ui.shared.theme import icon
 from skynet.ui.shared.widgets.components import (
-    label, scrollable, section_layout, theme_icon_label,
+    label,
+    scrollable,
+    section_layout,
+    theme_icon_label,
 )
 from skynet.ui.shared.widgets.confirm_dialog import confirm_action
 from skynet.ui.shared.widgets.selectors import Dropdown, compact_dropdown

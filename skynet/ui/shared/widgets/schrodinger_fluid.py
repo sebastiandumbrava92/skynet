@@ -22,7 +22,7 @@ import random
 try:
     import numpy as np
 except ImportError:  # pragma: no cover - exercised only without NumPy
-    np = None
+    np = None  # type: ignore[assignment]
 
 _FLUID_GRID = 64
 _FLUID_HBAR = 0.50
@@ -281,7 +281,6 @@ class SchrodingerFluid:
 
     def smoothing_step(self, dt):
         """Linear Schrödinger half/whole step in Fourier space."""
-        n = self.n
         dt = max(0.0, min(0.06, float(dt)))
         if dt <= 0.0:
             return
@@ -295,7 +294,6 @@ class SchrodingerFluid:
 
     def _compute_velocity(self):
         """Extract the spectral Madelung velocity and finite-diff vorticity."""
-        h = self.h
         psi1_hat = self._fft2(self.psi1)
         psi2_hat = self._fft2(self.psi2)
         d1x = self._fft2(self._ikx * psi1_hat, inverse=True)

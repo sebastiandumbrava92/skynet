@@ -24,7 +24,7 @@ from PySide6.QtSvg import QSvgRenderer
 try:
     import numpy as np
 except ImportError:  # NumPy is optional in Skynet.
-    np = None
+    np = None  # type: ignore[assignment]
 
 from skynet.ui.shared.theme import color
 from skynet.ui.shared.widgets.infinity_loop_frames import (
@@ -162,7 +162,7 @@ _MORPH_MASK_CACHE: OrderedDict[
     tuple[str, int, int, float], QPixmap] = OrderedDict()
 _MORPH_CACHE_LIMIT = 96
 _MORPH_BLEND_CACHE: OrderedDict[
-    tuple[str, int, int, int, int, float], QPixmap] = OrderedDict()
+    tuple[str, int, int, int, float, float], QPixmap] = OrderedDict()
 _MORPH_BLEND_CACHE_LIMIT = 24
 
 

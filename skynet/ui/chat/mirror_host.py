@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtGui import QGuiApplication
 
-from skynet.chat import build_generation_view
-from skynet.chat.subagent import visible_scrollbar_width
+from skynet.chat import build_generation_view, visible_scrollbar_width
 from skynet.platform.constants import (
     SIDE_RAIL_INSET,
     SUBAGENT_RAIL_WIDTH,

@@ -65,11 +65,15 @@ from PySide6.QtGui import QColor, QImage, QPainter
 try:  # NumPy is optional in Skynet; the effect simply stays off without it.
     import numpy as np
 except ImportError:  # pragma: no cover - exercised only without NumPy
-    np = None
+    np = None  # type: ignore[assignment]
 
 from skynet.ui.shared.widgets.infinity_loop_frames import (
     INFINITY_LOOP_BOUNCE_START as _INFINITY_LOOP_BOUNCE_START,
+)
+from skynet.ui.shared.widgets.infinity_loop_frames import (
     INFINITY_LOOP_DURATION as _INFINITY_LOOP_SECONDS,
+)
+from skynet.ui.shared.widgets.infinity_loop_frames import (
     INFINITY_LOOP_FRAME_SPAN as _INFINITY_LOOP_FRAME_SPAN,
 )
 from skynet.ui.shared.widgets.schrodinger_fluid import SchrodingerFluid
@@ -517,7 +521,7 @@ def _soft_normalize_field(values, percentile=_GDL_ACCEL_NORM_PERCENTILE):
     return (1.0 - np.exp(-values / scale)).astype(np.float32)
 
 
-_COARSE_LATTICE_CACHE = {}
+_COARSE_LATTICE_CACHE: dict[int, tuple] = {}
 _COARSE_LATTICE_LIMIT = 8
 
 
@@ -1562,7 +1566,7 @@ class QuantumHoverWarp:
             if self.charge < 0.0005:
                 self.charge = 0.0
 
-    def advance(self, dt):
+    def advance(self, dt):  # noqa: C901 - stage tick orchestrates many envelopes
         """Advance hover envelopes, frame dragging and the TDSE by ``dt``."""
         if not self.available:
             return
@@ -2306,7 +2310,7 @@ class QuantumHoverWarp:
             2,
             min(
                 _GDL_POCKET_MAX,
-                2 + int(round((_GDL_POCKET_MAX - 2) * gdl)),
+                2 + round((_GDL_POCKET_MAX - 2) * gdl),
             ),
         )
         min_sep_sq = _GDL_POCKET_MIN_SEP ** 2
@@ -2465,7 +2469,7 @@ class QuantumHoverWarp:
 
     # -- coordinate warp --------------------------------------------------
 
-    def _coarse_map(self, mres, chroma=0.0):
+    def _coarse_map(self, mres, chroma=0.0):  # noqa: C901 - multi-stage warp map
         """Evaluate the coordinate map on an ``mres`` x ``mres`` lattice.
 
         Returns normalized float32 source coordinates ``(unit_x, unit_y)`` in
@@ -2792,7 +2796,7 @@ class QuantumHoverWarp:
                 falloff_scale = np.float32(
                     1.0 / (_GDL_DEFLECT_FALLOFF_RADIUS ** 4))
                 for index, (pocket, weight) in enumerate(
-                        zip(pockets, weights)):
+                        zip(pockets, weights, strict=True)):
                     share = weight / total_weight
                     birth = 1.0 + _GDL_POCKET_BIRTH_BOOST * pocket.flash
                     theta_sq = np.float32(
@@ -3087,7 +3091,7 @@ class QuantumHoverWarp:
                 result, signal_color, light_gain)
         return result
 
-    def _apply_lensing_light(self, image, signal_color, gain=1.0):
+    def _apply_lensing_light(self, image, signal_color, gain=1.0):  # noqa: C901 - layered light pass
         """Blend a themed photon-ring highlight into lensed glyph pixels.
 
         The highlight never expands the silhouette: it only brightens existing
@@ -3166,10 +3170,10 @@ class QuantumHoverWarp:
                     return
                 major = math.sqrt(max(1.0, float(shear)))
                 reach = radius * major + sigma * 4.8
-                x0 = max(alpha_x0, int(math.floor(cx - reach)))
-                x1 = min(alpha_x1, int(math.ceil(cx + reach)) + 1)
-                y0 = max(alpha_y0, int(math.floor(cy - reach)))
-                y1 = min(alpha_y1, int(math.ceil(cy + reach)) + 1)
+                x0 = max(alpha_x0, math.floor(cx - reach))
+                x1 = min(alpha_x1, math.ceil(cx + reach) + 1)
+                y0 = max(alpha_y0, math.floor(cy - reach))
+                y1 = min(alpha_y1, math.ceil(cy + reach) + 1)
                 if x1 <= x0 or y1 <= y0:
                     return
                 xs = np.arange(x0, x1, dtype=np.float32)
@@ -3244,7 +3248,7 @@ class QuantumHoverWarp:
                 total_weight = max(1e-6, sum(weights))
                 sigma = max(1.0, min(width, height) * 0.0044)
                 for index, (pocket, weight) in enumerate(
-                        zip(self._gdl_pockets, weights)):
+                        zip(self._gdl_pockets, weights, strict=True)):
                     share = weight / total_weight
                     birth = 1.0 + _GDL_POCKET_BIRTH_BOOST * pocket.flash
                     theta_e = theta_base * math.sqrt(share * birth)
@@ -3779,7 +3783,7 @@ class QuantumHoverWarp:
                 max(width, height) * _QGDL_BLUR_SIGMA * strength
                 * (0.76 + 0.06 * tier)
                 * (1.0 + 1.15 * crystal))
-            pad = int(math.ceil(sigma * 3.2))
+            pad = math.ceil(sigma * 3.2)
             y0 = max(0, int(active_rows[0]) - pad)
             y1 = min(height, int(active_rows[-1]) + 1 + pad)
             x0 = max(0, int(active_cols[0]) - pad)
@@ -4015,8 +4019,8 @@ class QuantumHoverWarp:
         except _WARP_ERRORS:
             return image
 
-_QGDL_MASK_GEOMETRY_CACHE = {}
-_QGDL_GRID_CACHE = {}
+_QGDL_MASK_GEOMETRY_CACHE: dict[tuple[int, int, int, int], tuple] = {}
+_QGDL_GRID_CACHE: dict[tuple[int, int], tuple] = {}
 
 
 def _qgdl_grid(width, height):
