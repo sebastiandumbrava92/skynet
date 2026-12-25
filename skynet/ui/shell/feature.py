@@ -121,9 +121,14 @@ class ShellFeature(ShellChromeMixin):
 
     def _refresh_shell_icons(self, host):
         self._refresh_brain_icon()
+        sidebar_chat_size = 17 if getattr(
+            self, "_sidebar_collapsed", False) else 15
         new_chat_icon = icon("message", theme_color("accent_text"), 15)
         if hasattr(host, "sidebar_new_chat_button"):
-            self.sidebar_new_chat_button.setIcon(new_chat_icon)
+            self.sidebar_new_chat_button.setIcon(icon(
+                "message", theme_color("accent_text"), sidebar_chat_size))
+            self.sidebar_new_chat_button.setIconSize(
+                QSize(sidebar_chat_size, sidebar_chat_size))
         dashboard = getattr(host, "dashboard_feature", None)
         start_chat = getattr(dashboard, "dashboard_start_button", None)
         if start_chat is not None:
@@ -659,11 +664,11 @@ class ShellFeature(ShellChromeMixin):
                                                    42 if collapsed else 37)
         # Keep the rail buttons square and centred in the 64px collapsed rail.
         # Leaving the expanded 18px margins in place squeezes them to 28px wide.
+        spec = presentation_style_spec()
+        side_margin = (spec.shell.collapsed_sidebar_margin
+                       if collapsed else spec.shell.sidebar_margins[0])
         sidebar_layout = self.sidebar.layout()
         if sidebar_layout is not None:
-            spec = presentation_style_spec()
-            side_margin = (spec.shell.collapsed_sidebar_margin
-                           if collapsed else spec.shell.sidebar_margins[0])
             sidebar_layout.setContentsMargins(
                 side_margin, spec.shell.sidebar_margins[1],
                 side_margin, spec.shell.sidebar_margins[3])
@@ -680,11 +685,21 @@ class ShellFeature(ShellChromeMixin):
         self.sidebar_new_chat_button.setText("" if collapsed else "New chat")
         self.sidebar_new_chat_button.setToolTip("New chat")
         self.sidebar_new_chat_button.setAccessibleName("New chat")
-        # Keep the launch height when expanding. Capsule gives this button a
-        # 20px radius, and Qt squares the corners when a widget is shorter than
-        # twice its radius, which previously happened after collapsing and
-        # expanding the sidebar again.
-        self.sidebar_new_chat_button.setMinimumHeight(42)
+        # A collapsed new-chat button is an icon-only control: make it square
+        # in the rail and use a slightly larger glyph to balance against the
+        # nav icons. Restore the launch height when expanding so styled pill
+        # radii never square off.
+        rail_height = (
+            max(1, target - 2 * side_margin) if collapsed else 42
+        )
+        chat_icon_size = 17 if collapsed else 15
+        self.sidebar_new_chat_button.setMinimumHeight(rail_height)
+        self.sidebar_new_chat_button.setMaximumHeight(
+            rail_height if collapsed else 16777215)
+        self.sidebar_new_chat_button.setIcon(icon(
+            "message", theme_color("accent_text"), chat_icon_size))
+        self.sidebar_new_chat_button.setIconSize(
+            QSize(chat_icon_size, chat_icon_size))
         for name, button in self.nav_buttons.items():
             button.setText("" if collapsed else name)
             button.setToolTip(name if collapsed else "")
@@ -961,7 +976,12 @@ class ShellFeature(ShellChromeMixin):
         if row is not None:
             row.setContentsMargins(*spec.shell.row_margins)
         if side is not None:
-            side.setContentsMargins(*spec.shell.sidebar_margins)
+            if getattr(self, "_sidebar_collapsed", False):
+                # Theme and style changes must keep the collapsed rail's
+                # margins, square icon controls, and button geometry intact.
+                self._set_sidebar_collapsed(True, animate=False, save=False)
+            else:
+                side.setContentsMargins(*spec.shell.sidebar_margins)
             side.setSpacing(spec.shell.sidebar_spacing)
         if workspace is not None:
             left, top, right, bottom = spec.shell.workspace_margins

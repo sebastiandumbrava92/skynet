@@ -46,6 +46,34 @@ def test_presentation_style_normalization_and_labels():
         "Classic", "Layered", "Capsule"}
 
 
+def test_collapsed_new_chat_keeps_each_style_shape():
+    colors = theme_colors("graphite")
+    classic = presentation_stylesheet("classic", colors)
+    layered = presentation_stylesheet("layered", colors)
+    capsule = presentation_stylesheet("capsule", colors)
+
+    assert (
+        'QWidget#sidebar[collapsed="true"] QPushButton#sidebarNewChat {\n'
+        '    border-radius: 21px;\n'
+        '}'
+    ) in classic
+    assert (
+        'QWidget#sidebar[collapsed="true"] QPushButton#sidebarNewChat {\n'
+        '    border-radius: 20px;\n'
+        '}'
+    ) in layered
+    assert (
+        'QPushButton#sidebarNewChat {\n'
+        '    border-radius: 20px;\n'
+        '}'
+    ) in capsule
+    assert (
+        'QWidget#sidebar[collapsed="true"] QPushButton#sidebarNewChat {\n'
+        '    border-radius: 24px;\n'
+        '}'
+    ) in capsule
+
+
 def test_profiles_define_distinct_structure_not_just_color():
     classic = presentation_style_spec("classic")
     layered = presentation_style_spec("layered")

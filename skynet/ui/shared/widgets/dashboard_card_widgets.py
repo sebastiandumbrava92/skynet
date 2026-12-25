@@ -46,6 +46,19 @@ def _repolish(widget):
     widget.style().polish(widget)
 
 
+def _distinct_activity(activity, state_label):
+    """Return activity text unless it only repeats the state chip."""
+    text = str(activity or '').strip()
+    if not text:
+        return ''
+    state = str(state_label or '').strip()
+
+    def core(value):
+        return value.rstrip('…. ').strip().casefold()
+
+    return '' if core(text) == core(state) else text
+
+
 class ActiveConversationCard(QFrame):
     """One live agent lane: request state, activity, children, and controls."""
 
@@ -201,9 +214,16 @@ class ActiveConversationCard(QFrame):
 
     def _toggle_editor(self):
         opening = self.editor.isHidden()
-        self.editor.setVisible(opening)
+        self.set_editor_open(opening)
         if opening:
             self.composer.setFocus()
+
+    def set_editor_open(self, opened):
+        opened = bool(opened)
+        self.editor.setVisible(opened)
+        if self.steer_button.property('active') != opened:
+            self.steer_button.setProperty('active', opened)
+            _repolish(self.steer_button)
         self.updateGeometry()
 
     def _submit(self):
@@ -235,8 +255,10 @@ class ActiveConversationCard(QFrame):
             _repolish(self)
         self.meta.setText(lane['meta'])
         self.meta.setToolTip(lane['tooltip'])
-        self.activity.setText(lane['activity'])
-        self.activity.setToolTip(lane['activity'])
+        activity = _distinct_activity(lane['activity'], lane['state_label'])
+        self.activity.setText(activity)
+        self.activity.setToolTip(activity)
+        self.activity.setVisible(bool(activity))
         self.context_row.setVisible(bool(lane['context_text']))
         self.context_label.setText(lane['context_text'])
         self.context_meter.setValue(lane['context_percent'] or 0)
@@ -272,7 +294,8 @@ class ActiveConversationCard(QFrame):
         self.delivery_hint.setText(
             'Sent into the live turn · Ctrl+Tab queues' if lane['delivery'] == 'steer'
             else 'Delivered after the current turn · Ctrl+Tab queues')
-        self.setAccessibleName(f"{lane['title']} · {lane['state_label']} · {lane['activity']}")
+        accessible_parts = (lane['title'], lane['state_label'], activity)
+        self.setAccessibleName(' · '.join(part for part in accessible_parts if part))
         self.setToolTip(lane['tooltip'])
 
     def apply_theme(self):

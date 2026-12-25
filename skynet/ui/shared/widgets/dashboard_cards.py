@@ -451,7 +451,7 @@ class DashboardCards(QWidget):
                 card.composer.blockSignals(True)
                 card.composer.clear()
                 card.composer.blockSignals(False)
-                card.editor.hide()
+                card.set_editor_open(False)
         self.refresh()
 
     def apply_theme(self):

@@ -381,6 +381,25 @@ QLabel#activeConversationActivity { color: $text_muted; font-size: 12px; }
 QLabel#activeConversationSubagent { color: $text_faint; font-size: 10px; }
 QLabel#activeConversationQueue { color: $text_muted; background: $surface_raised; border: 1px solid $border; border-radius: 7px; padding: 1px 6px; font-size: 9px; font-weight: 600; }
 QLabel#activeConversationContextText { color: $text_faint; font-size: 10px; }
+QFrame#activeConversation QPushButton#quiet {
+    background: $surface_alt; color: $text_muted; border: 1px solid $border;
+    border-radius: 10px; padding: 3px 9px;
+}
+QFrame#activeConversation QPushButton#quiet:hover {
+    background: $surface_hover; color: $text; border-color: $border_strong;
+}
+QFrame#activeConversation QPushButton#quiet:pressed {
+    background: $surface_raised;
+}
+QFrame#activeConversation QPushButton#quiet:disabled {
+    color: $text_disabled; background: transparent; border-color: $border;
+}
+QFrame#activeConversation QPushButton#quiet[active="true"] {
+    background: $accent_soft; color: $accent; border-color: $accent_alt;
+}
+QFrame#activeConversation QPushButton#quiet[active="true"]:hover {
+    background: $accent_soft_hover; color: $accent; border-color: $accent;
+}
 QLabel#speechFieldLabel, QLabel#settingsFieldLabel { color: $text_muted; font-size: 12px; }
 QFrame#speechDownloadPanel { background: transparent; border: none; border-radius: 0; }
 QLabel#speechDownloadTitle { color: $text; font-size: 12px; font-weight: 600; }
@@ -696,6 +715,9 @@ QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {
 QPushButton#primary, QPushButton#sidebarNewChat {
     border-radius: 9px;
 }
+QWidget#sidebar[collapsed="true"] QPushButton#sidebarNewChat {
+    border-radius: 21px;
+}
 QPushButton#nav:checked, QPushButton#railNav:checked {
     background: $sidebar_active;
 }
@@ -818,6 +840,9 @@ QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {
 QPushButton#primary, QPushButton#sidebarNewChat {
     border-radius: 12px;
     padding: 9px 16px;
+}
+QWidget#sidebar[collapsed="true"] QPushButton#sidebarNewChat {
+    border-radius: 20px;
 }
 QFrame#composerShell QPushButton#primary {
     border-radius: 11px;
@@ -1153,6 +1178,9 @@ QPushButton#primary {
 }
 QPushButton#sidebarNewChat {
     border-radius: 20px;
+}
+QWidget#sidebar[collapsed="true"] QPushButton#sidebarNewChat {
+    border-radius: 24px;
 }
 QPushButton#iconButton,
 QPushButton#filterChip, QPushButton#historyFilter,
