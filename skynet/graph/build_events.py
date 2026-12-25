@@ -422,7 +422,7 @@ def _message_events_for_message(
             })
         return events, sequence
 
-    if role in ("system", "developer"):
+    if role in ("system", "developer", "compaction"):
         return events, sequence
 
     if role == "tool":

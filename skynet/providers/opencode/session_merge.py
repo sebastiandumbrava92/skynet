@@ -184,6 +184,12 @@ def _weak_match_score(local, server):
         if not local_content or local_content != server_content:
             return None
         return 0
+    if local_role == "compaction":
+        if local_content and server_content:
+            return _field_match(local_content, server_content)
+        # Empty summaries (for example a failed compaction) still represent
+        # the same compaction checkpoint when their server identity is absent.
+        return 2 if not local_content and not server_content else None
 
     scores = []
     if local_content and server_content:
@@ -328,6 +334,12 @@ def _merge_local_ui(server, local):
                     and len(local_value) > len(server_value)
                     and (not server_value or local_value.startswith(server_value))):
                 merged[key] = local_value
+    if (server.get("role") == "compaction"
+            and server.get("status") == "running"
+            and local.get("status") in ("completed", "failed")):
+        for key in ("status", "completed", "error", "aborted"):
+            if key in local:
+                merged[key] = local[key]
     _merge_tool_events(merged, local, server)
     return merged
 

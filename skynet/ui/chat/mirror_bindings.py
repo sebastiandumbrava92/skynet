@@ -122,12 +122,13 @@ class MirrorViewBinding:
             if self.is_visible_active():
                 self.host.refresh_header()
             return
-        if kind in ("message_added", "message_removed", "form_changed"):
+        if kind in ("message_added", "message_removed", "form_changed",
+                    "compaction_changed"):
             if not self.is_visible_active():
                 self._pending_full = True
                 return
-            # Prompt/user-message/form changes are structural: rebuild only
-            # this view's transcript with its own scroll state.
+            # Prompt/user-message/form/compaction changes are structural:
+            # rebuild only this view's transcript with its own scroll state.
             try:
                 self.page._render_chat(force_bottom=False)
                 self.host.sync_subagent_overlay()

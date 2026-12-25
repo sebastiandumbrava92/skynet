@@ -53,6 +53,7 @@ class OpenCodeAgentWorker(OpenCodeAgentEventsMixin, QRunnable):
         self._error = ""
         self._retry_scheduled = False
         self._tool_events = {}
+        self._compaction_state = None
         self._subagent_children = {}
         self._subagent_pending = {}
         self._background_subagents: set[str] = set()

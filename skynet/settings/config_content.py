@@ -255,7 +255,7 @@ def _cfg_message(value):
     if not isinstance(value, dict):
         return None
     role = value.get("role")
-    if role not in ("user", "assistant", "system"):
+    if role not in ("user", "assistant", "system", "compaction"):
         return None
     content = value.get("content", "")
     if not isinstance(content, str):
@@ -266,9 +266,13 @@ def _cfg_message(value):
     for key in ("thinking", "status", "error", "model", "connection_id",
                 "connection_name", "tool_call_id", "name", "tool_name",
                 "inbox_error", "inbox_session_id", "inbox_id",
-                "inbox_submission_id", "inbox_original_text", "local_message_id"):
+                "inbox_submission_id", "inbox_original_text", "local_message_id",
+                "reason", "compaction_id"):
         if key in value:
             value[key] = _cfg_text(value.get(key))
+    for key in ("aborted", "server_complete"):
+        if key in value:
+            value[key] = _cfg_bool(value.get(key), False)
     if value.get('inbox_delivery') not in (None, 'steer', 'queue'):
         value.pop('inbox_delivery', None)
     if value.get('inbox_status') not in (

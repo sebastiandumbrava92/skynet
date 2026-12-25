@@ -16,8 +16,6 @@ _INBOX_EVENTS = frozenset({
 _PHASE_EVENTS = {
     'session.execution.started': 'Working',
     'session.retry.scheduled': 'Server retry scheduled',
-    'session.compaction.started': 'Compacting context',
-    'session.compaction.ended': 'Working',
 }
 
 _TOOL_EVENTS = {
@@ -157,6 +155,132 @@ def _handle_step_event(worker, event_type, data):
     })
 
 
+def _compaction_error(data):
+    error = data.get('error')
+    if isinstance(error, dict):
+        kind = str(error.get('type') or error.get('name') or '').strip()
+        detail = str(error.get('message') or kind or '').strip()
+        return detail, kind
+    if error:
+        return str(error).strip(), ''
+    return '', ''
+
+
+def _compaction_id(event, data):
+    """Return the durable compaction message ID carried by an event."""
+    for key in ('inputID', 'compactionID', 'messageID'):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            return value
+    event_id = event.get('id') if isinstance(event, dict) else ''
+    if isinstance(event_id, str) and event_id:
+        return ('msg_' + event_id[4:]
+                if event_id.startswith('evt_') else event_id)
+    return ''
+
+
+def _compaction_model(data):
+    value = data.get('model')
+    if isinstance(value, dict):
+        model_id = value.get('id') or value.get('modelID')
+        provider_id = value.get('providerID')
+        if provider_id and model_id:
+            return f"{provider_id}/{model_id}"
+        return str(model_id or '')
+    return value if isinstance(value, str) else ''
+
+
+def _compaction_payload(state, event_state, *, finished=None, error='',
+                        aborted=False):
+    payload = {
+        'id': str(state.get('id') or ''),
+        'state': event_state,
+        'summary': str(state.get('summary') or ''),
+        'started': state.get('started'),
+        'reason': str(state.get('reason') or ''),
+    }
+    if state.get('model'):
+        payload['model'] = state['model']
+    if finished is not None:
+        payload['finished'] = finished
+    if error:
+        payload['error'] = error
+    if aborted:
+        payload['aborted'] = True
+    return payload
+
+
+def _handle_compaction_event(worker, event, event_type, data):
+    state = getattr(worker, '_compaction_state', None)
+    state = state if isinstance(state, dict) else None
+    if event_type == 'session.compaction.started':
+        compaction_id = _compaction_id(event, data)
+        if state is None or state.get('id') != compaction_id:
+            state = {
+                'id': compaction_id,
+                'started': time.time(),
+                'summary': '',
+                'reason': data.get('reason') or '',
+                'model': _compaction_model(data),
+            }
+            worker._compaction_state = state
+        else:
+            state['summary'] = ''
+        worker._retry_scheduled = False
+        worker.signals.phase.emit(worker.request_id, 'Compacting context')
+        worker.signals.compaction_event.emit(
+            worker.request_id,
+            _compaction_payload(state, 'running'))
+        return
+    if state is None:
+        state = {
+            'id': _compaction_id(event, data),
+            'started': time.time(),
+            'summary': '',
+            'reason': data.get('reason') or '',
+            'model': _compaction_model(data),
+        }
+        worker._compaction_state = state
+    if event_type == 'session.compaction.delta':
+        delta = data.get('text')
+        if isinstance(delta, str) and delta:
+            state['summary'] = str(state.get('summary') or '') + delta
+        worker.signals.compaction_event.emit(
+            worker.request_id,
+            _compaction_payload(state, 'running'))
+        return
+    if event_type == 'session.compaction.ended':
+        text = data.get('text')
+        if isinstance(text, str):
+            state['summary'] = text
+        worker._compaction_state = None
+        worker._retry_scheduled = False
+        worker.signals.phase.emit(worker.request_id, 'Working')
+        worker.signals.compaction_event.emit(
+            worker.request_id,
+            _compaction_payload(state, 'completed', finished=time.time()))
+        return
+    error, error_type = _compaction_error(data)
+    worker._compaction_state = None
+    worker.signals.phase.emit(
+        worker.request_id,
+        f"Compaction failed: {error}" if error else "Compaction failed",
+    )
+    worker.signals.compaction_event.emit(
+        worker.request_id,
+        _compaction_payload(
+            state, 'failed', finished=time.time(), error=error,
+            aborted=error_type == 'aborted'))
+
+
+_COMPACTION_EVENTS = frozenset({
+    'session.compaction.started',
+    'session.compaction.delta',
+    'session.compaction.ended',
+    'session.compaction.failed',
+})
+
+
 def _handle_phase(worker, event_type):
     if event_type == 'session.execution.started':
         resume = getattr(worker, '_resume_execution', None)
@@ -166,17 +290,6 @@ def _handle_phase(worker, event_type):
     # phase event supersedes it, so the next step can clear the banner safely.
     worker._retry_scheduled = event_type == 'session.retry.scheduled'
     worker.signals.phase.emit(worker.request_id, _PHASE_EVENTS[event_type])
-
-
-def _handle_compaction_failed(worker, data):
-    error = data.get('error')
-    if isinstance(error, dict):
-        error = error.get('message') or error.get('name') or error
-    detail = str(error or '').strip()
-    worker.signals.phase.emit(
-        worker.request_id,
-        f"Compaction failed: {detail}" if detail else "Compaction failed",
-    )
 
 
 def _handle_inbox_event(worker, event, event_type, data):
@@ -217,11 +330,11 @@ def _handle_session_event(worker, event, event_type, data, form):
             'state': 'cancelled' if event_type == 'form.cancelled' else 'answered',
             'action': 'dismiss' if event_type == 'form.cancelled' else 'reply'})
         return ""
+    if event_type in _COMPACTION_EVENTS:
+        _handle_compaction_event(worker, event, event_type, data)
+        return ""
     if event_type in _PHASE_EVENTS:
         _handle_phase(worker, event_type)
-        return ""
-    if event_type == 'session.compaction.failed':
-        _handle_compaction_failed(worker, data)
         return ""
     session_handler = _SESSION_EVENT_HANDLERS.get(event_type)
     if session_handler is not None:

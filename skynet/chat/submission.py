@@ -263,6 +263,7 @@ class ChatSubmissionMixin:
         worker.signals.form_requested.connect(self.form_requested)
         worker.signals.form_updated.connect(self.form_updated)
         worker.signals.phase.connect(self.request_phase)
+        worker.signals.compaction_event.connect(self._on_session_compaction)
         worker.signals.step.connect(self._on_request_step)
         worker.signals.session_ready.connect(self._on_opencode_session)
         worker.signals.inbox_event.connect(self._on_opencode_inbox_event)

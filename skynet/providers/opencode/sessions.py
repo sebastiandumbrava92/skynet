@@ -301,6 +301,43 @@ def _project_message(source, role, profile, model, directory, actions):
     return message
 
 
+def _project_compaction_message(source, profile, model):
+    """Project a server compaction checkpoint into a transcript notice."""
+    stamp = (source.get('time', {}).get('created', time.time())
+             if isinstance(source.get('time'), dict) else time.time())
+    if isinstance(stamp, (int, float)) and stamp > 1e11:
+        stamp /= 1000
+    status = str(source.get('status') or 'completed').strip().lower()
+    if status not in ('running', 'completed', 'failed'):
+        status = 'completed'
+    summary = source.get('summary')
+    summary = summary if isinstance(summary, str) else ''
+    message = {
+        'role': 'compaction',
+        'content': summary,
+        'created': stamp,
+        'server_message_id': str(source.get('id') or ''),
+        'server_complete': status != 'running',
+        'connection_id': profile['id'],
+        'connection_name': profile['name'],
+        'model': _message_model(source, model),
+        'status': status,
+    }
+    reason = source.get('reason')
+    if isinstance(reason, str) and reason:
+        message['reason'] = reason
+    error = source.get('error')
+    error_type = ''
+    if isinstance(error, dict):
+        error_type = str(error.get('type') or '')
+        error = error.get('message') or error_type
+    if error:
+        message['error'] = str(error)
+    if error_type == 'aborted':
+        message['aborted'] = True
+    return message
+
+
 def _subagent_summary_from_event(event):
     """Project one subagent tool event into the persisted summary shape."""
     metadata = event.get('metadata') if isinstance(event.get('metadata'), dict) else {}
@@ -423,6 +460,9 @@ def import_session(conversations, active_chat_id, actions, profile, session,
             message = _shell_message(source, profile, model, directory)
             messages.append(message)
             _register_shell_events(shell_events, message)
+            continue
+        if role == 'compaction':
+            messages.append(_project_compaction_message(source, profile, model))
             continue
         if role not in ('user', 'assistant'):
             continue

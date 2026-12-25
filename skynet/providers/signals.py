@@ -16,6 +16,7 @@ class WorkerSignals(QObject):
     form_requested = Signal(str, object)
     form_updated = Signal(str, object)
     phase = Signal(str, str)
+    compaction_event = Signal(str, object)
     step = Signal(str, object)
     content = Signal(str, str)
     thinking = Signal(str, str)

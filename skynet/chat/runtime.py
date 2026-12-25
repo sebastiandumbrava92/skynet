@@ -343,6 +343,7 @@ class ChatRuntimeFeature(
             (worker.signals.form_requested, self.form_requested),
             (worker.signals.form_updated, self.form_updated),
             (worker.signals.phase, self.request_phase),
+            (worker.signals.compaction_event, self._on_session_compaction),
             (worker.signals.step, self._on_request_step),
             (worker.signals.metrics, self._on_metrics),
             (worker.signals.inbox_event, self._on_opencode_inbox_event),
@@ -499,7 +500,7 @@ class ChatRuntimeFeature(
         if system_prompt or self.actions.model_default_disabled(chat.get("connection_id", ""), chat.get("model", "")):
             messages.append({"role": "system", "content": system_prompt})
         for item in chat.get("messages", []):
-            if item.get("role") in ("system", "developer"):
+            if item.get("role") in ("system", "developer", "compaction"):
                 continue
             trace = item.get("protocol_messages")
             if item.get("role") == "assistant" and isinstance(trace, list) and trace:

@@ -414,10 +414,83 @@ class MessageViewFeature:
         apply(False, rearrange=False)
         return toggle
 
+    def _build_compaction_notice(self, layout, frame, message, live_id):
+        """Render a durable OpenCode context-compaction notice in the transcript."""
+        status = str(message.get("status") or "completed").lower()
+        aborted = bool(message.get("aborted"))
+        reason = str(message.get("reason") or "").strip()
+        if status == "running":
+            heading = "Compacting context…"
+        elif status == "failed":
+            heading = ("Context compaction cancelled" if aborted
+                       else "Context compaction failed")
+        else:
+            heading = "Context compacted"
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+        header.addWidget(label(heading, "roleLabel"))
+        if reason:
+            reason_text = {
+                "auto": "Automatic",
+                "automatic": "Automatic",
+                "manual": "Requested",
+                "user": "Requested",
+                "requested": "Requested",
+            }.get(reason.lower(), reason)
+            header.addWidget(label(reason_text, "eventMeta"))
+        header.addStretch(1)
+        layout.addLayout(header)
+
+        summary_text = str(message.get("content") or "").strip()
+        content = None
+        if summary_text:
+            toggle = QPushButton("Show summary", frame)
+            toggle.setObjectName("quiet")
+            toggle.setCheckable(True)
+            toggle.setIcon(icon("chevron-right", theme_color("text_faint"), 12))
+            toggle.setIconSize(QSize(12, 12))
+            toggle.setToolTip("Show the summary OpenCode saved for this compaction.")
+            toggle.setAccessibleName("Toggle compaction summary")
+            content = ResponseView(MarkdownView, frame)
+            content.set_markdown(summary_text)
+            content.hide()
+
+            def apply(visible, button=toggle, widget=content):
+                with scroll_repaint_batch(button):
+                    widget.setVisible(bool(visible))
+                    button.setText("Hide summary" if visible else "Show summary")
+                    button.setIcon(icon(
+                        "chevron-down" if visible else "chevron-right",
+                        theme_color("text_faint"), 12))
+                    widget.refresh_height()
+
+            toggle.toggled.connect(apply)
+            header.addWidget(toggle)
+            layout.addWidget(content)
+
+        if status == "failed":
+            error = str(message.get("error") or "").strip()
+            if aborted:
+                detail = error or "Compaction was cancelled."
+            else:
+                detail = f"Compaction failed: {error}" if error else "Compaction failed."
+            note = label(detail, "responseNotice", muted=True)
+            note.setWordWrap(True)
+            note.setTextFormat(Qt.TextFormat.PlainText)
+            note.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse)
+            layout.addWidget(note)
+        return content
+
     def _build_content(self, layout, frame, message, role, live_id,
                        defer_content, deferred):
         surface = self.surface
         prompt_truncation = None
+        if role == "compaction":
+            content = self._build_compaction_notice(
+                layout, frame, message, live_id)
+            return content, ""
         if role == "assistant":
             content = ResponseView(MarkdownView, frame)
             if live_id:
@@ -784,7 +857,9 @@ class MessageViewFeature:
             frame, message, role, remote_agent, source_profile, live_id)
         content, details_text = self._build_content(
             layout, frame, message, role, live_id, defer_content, deferred)
-        frame.setAccessibleName(f"{role.capitalize()} message")
+        frame.setAccessibleName(
+            "Context compaction notice" if role == "compaction"
+            else f"{role.capitalize()} message")
         if defer_content and not live_id:
             def build_deferred_tail():
                 if role == "assistant":

@@ -206,6 +206,122 @@ class ChatGenerationMixin:
         host.pool.start(worker)
         return True
 
+    @staticmethod
+    def _find_session_compaction_message(chat, compaction_id):
+        messages = chat.get("messages") if isinstance(chat, dict) else None
+        if not isinstance(messages, list):
+            return None
+        for message in reversed(messages):
+            if not isinstance(message, dict) or message.get("role") != "compaction":
+                continue
+            if not compaction_id:
+                if message.get("status") == "running":
+                    return message
+                continue
+            if (message.get("compaction_id") == compaction_id
+                    or message.get("server_message_id") == compaction_id):
+                return message
+        return None
+
+    def _on_session_compaction(self, request_id, event):
+        """Show OpenCode's automatic context compaction in the transcript."""
+        host = self.host
+        request = self.requests.get(request_id)
+        chat_id = request.get("chat_id") if request is not None else None
+        if not chat_id:
+            return
+        chat = next(
+            (item for item in self.chats
+             if isinstance(item, dict) and str(item.get("id")) == str(chat_id)),
+            None)
+        if chat is None:
+            return
+        event = event if isinstance(event, dict) else {}
+        compaction_id = str(event.get("id") or "")
+        state = str(event.get("state") or "running").lower()
+        if state not in ("running", "completed", "failed"):
+            state = "completed"
+        summary = event.get("summary")
+        summary = summary if isinstance(summary, str) else ""
+        reason = str(event.get("reason") or "")
+        error = str(event.get("error") or "")
+        model = event.get("model")
+        model = model if isinstance(model, str) else ""
+        aborted = bool(event.get("aborted"))
+        finished = event.get("finished")
+        message = self._find_session_compaction_message(chat, compaction_id)
+        created = message is None
+        previous_status = None if created else message.get("status")
+        if created:
+            message = {
+                "role": "compaction",
+                "content": summary,
+                "created": time.time(),
+                "model": str(model
+                             or (request or {}).get("model", "")),
+                "connection_id": str((request or {}).get("connection_id", "")),
+                "connection_name": str((request or {}).get("connection_name", "")),
+                "status": state,
+            }
+            if compaction_id:
+                message["compaction_id"] = compaction_id
+                if compaction_id.startswith("msg_"):
+                    message["server_message_id"] = compaction_id
+            if reason:
+                message["reason"] = reason
+            if isinstance(finished, (int, float)) and not isinstance(finished, bool):
+                message["completed"] = float(finished)
+            if error:
+                message["error"] = error
+            if aborted:
+                message["aborted"] = True
+            self.conversations.append_message(chat["id"], message)
+        else:
+            fields = {}
+            if message.get("content") != summary:
+                fields["content"] = summary
+            if message.get("status") != state:
+                fields["status"] = state
+            if reason and message.get("reason") != reason:
+                fields["reason"] = reason
+            if error and message.get("error") != error:
+                fields["error"] = error
+            if aborted and not message.get("aborted"):
+                fields["aborted"] = True
+            if (state != "running"
+                    and isinstance(finished, (int, float))
+                    and not isinstance(finished, bool)):
+                fields["completed"] = float(finished)
+            if fields:
+                self.conversations.update_message(chat["id"], message, **fields)
+        # Streaming deltas only extend the summary; keep the notice stable
+        # until a terminal state so a long compaction does not rebuild the
+        # transcript on every token.
+        render = created or previous_status != state or state != "running"
+        if render:
+            self._publish_session(
+                chat["id"], "compaction_changed", message=message)
+            if str(getattr(host, "active_chat_id", "")) == str(chat["id"]):
+                callback = getattr(self, "render_chat", None)
+                if callable(callback):
+                    callback()
+            self.save()
+        if state == "running":
+            if created:
+                self.show_status("Compacting context…", 5000)
+        elif state == "completed":
+            text = ("Context compacted automatically."
+                    if reason.strip().lower() in ("auto", "automatic")
+                    else "Context compacted.")
+            self.show_status(text, 6000)
+        elif aborted:
+            self.show_status("Context compaction cancelled.", 6000)
+        else:
+            text = (f"Context compaction failed: {error}"
+                    if error else "Context compaction failed.")
+            self.show_status(text, 8000)
+            self.show_toast(text, timeout=8000)
+
     def _compact_opencode_session(self, chat, profile):
         """Request server-side compaction without creating a local chat."""
         host = self.host

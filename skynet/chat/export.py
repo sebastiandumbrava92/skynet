@@ -53,7 +53,13 @@ def _conversation_markdown(safe_chat):
     if safe_chat.get('model'):
         lines += ['Model: ' + safe_chat['model'], '']
     for message in safe_chat.get('messages', []):
-        lines += ['## ' + {'user': 'You', 'assistant': 'Agent', 'system': 'System'}.get(message.get('role'), 'Message'), '']
+        heading = {
+            'user': 'You',
+            'assistant': 'Agent',
+            'system': 'System',
+            'compaction': 'Context compaction',
+        }.get(message.get('role'), 'Message')
+        lines += ['## ' + heading, '']
         steps = message.get('execution_steps')
         has_thinking_step = bool(isinstance(steps, list) and any(
             isinstance(step, dict) and step.get('kind') == 'thinking'
