@@ -4,7 +4,8 @@ Native decorations are painted by the compositor and follow the desktop
 theme, so the active Skynet accent can never reach them. This module replaces
 the native frame with a title bar painted from the live theme tokens while
 delegating moving, resizing, snapping, and maximizing back to the compositor
-through ``QWindow.startSystemMove`` and ``QWindow.startSystemResize``.
+through EWMH on X11 (with ``QWindow.startSystemMove``/``startSystemResize``
+fallbacks) and Qt's system resize handles.
 
 Call :func:`install_window_chrome` once per top-level window, after its root
 layout exists. ``QMainWindow`` places the bar as its menu widget; any other
@@ -58,8 +59,53 @@ CONTROL_MARGIN = 6
 GRIP_THICKNESS = 5
 CORNER_SIZE = 11
 
+# _NET_WM_MOVERESIZE constants (EWMH).
+_X11_MOVERESIZE_MOVE = 8
+_X11_BUTTON_RELEASE = 5
 # _NET_WM_MOVERESIZE pointer-mask bit for the primary mouse button.
 _X11_BUTTON1_MASK = 1 << 8
+_X11_SUBSTRUCTURE_EVENT_MASK = (1 << 20) | (1 << 19)
+
+
+class _XClientMessageEvent(ctypes.Structure):
+    """The Xlib ``XClientMessageEvent`` layout used by ``XSendEvent``."""
+
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("data", ctypes.c_long * 5),
+    ]
+
+
+class _XButtonEvent(ctypes.Structure):
+    """The Xlib ``XButtonEvent`` prefix used to synthesize a release."""
+
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("root", ctypes.c_ulong),
+        ("subwindow", ctypes.c_ulong),
+        ("time", ctypes.c_ulong),
+        ("x", ctypes.c_int),
+        ("y", ctypes.c_int),
+        ("x_root", ctypes.c_int),
+        ("y_root", ctypes.c_int),
+        ("state", ctypes.c_uint),
+        ("button", ctypes.c_uint),
+        ("same_screen", ctypes.c_int),
+    ]
+
+
+# XEvent is a 24-long union; keep the full size when casting to XButtonEvent.
+_XEventBuffer = ctypes.c_long * 24
 
 
 _X11_LIBRARY: ctypes.CDLL | None = None
@@ -79,8 +125,22 @@ def _x11_library() -> ctypes.CDLL | None:
         return None
     try:
         lib = ctypes.CDLL(name)
+        lib.XUngrabPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        lib.XUngrabPointer.restype = ctypes.c_int
+        lib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        lib.XInternAtom.restype = ctypes.c_ulong
         lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
         lib.XDefaultRootWindow.restype = ctypes.c_ulong
+        lib.XSendEvent.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.c_int,
+            ctypes.c_long,
+            ctypes.c_void_p,
+        ]
+        lib.XSendEvent.restype = ctypes.c_int
+        lib.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.XSync.restype = ctypes.c_int
         lib.XQueryPointer.argtypes = [
             ctypes.c_void_p,
             ctypes.c_ulong,
@@ -199,19 +259,19 @@ def _x11_nudge_pointer() -> None:
 def _x11_start_system_move(window: QWidget, press_global: QPoint) -> bool | None:
     """Start a compositor move anchored at the original button press.
 
-    The call happens while handling the press, so ``QWindow.startSystemMove``
-    uses the press position as the move origin without deferring until a drag
-    threshold. That keeps the full gesture available to the window manager so
-    a short drag to the top arms its tiling/maximize preview.
+    Sending EWMH ``_NET_WM_MOVERESIZE`` ourselves keeps the button-press
+    position as the move origin, so the window manager receives the full drag
+    gesture and arms edge snapping even for a short flick to an edge. It also
+    avoids ``QWindow.startSystemMove``'s ``_NET_WM_MOVERESIZE_CANCEL`` on
+    release: Qt emits that cancel from its XInput2 slave-release path, and
+    Cinnamon/Muffin handles it by ending the grab without committing the side
+    tile preview, so the window does not snap until the next click.
 
-    It must go through Qt rather than sending EWMH ``_NET_WM_MOVERESIZE`` over
-    Xlib directly. Qt marks its XCB connection as being in a system move so it
-    keeps processing the matching button release even though the compositor's
-    pointer grab consumes it. Bypassing Qt leaves the mouse button stuck down
-    in Qt's input state, which blocks hover events to the content (including
-    the New chat brain animation) until the next click inside the window.
+    Qt's own button state is recovered by :func:`_x11_send_button_release`
+    once the physical button is released, because the compositor's grab
+    consumes the release that Qt would otherwise use to clear it.
 
-    Returns ``True`` when the request was started, ``False`` when the platform
+    Returns ``True`` when the request was sent, ``False`` when the platform
     cannot handle it (callers should fall back to Qt), and ``None`` when the
     physical button has already been released (the gesture is over; starting a
     move now would leave a pointer grab with no release and a frozen preview).
@@ -230,10 +290,71 @@ def _x11_start_system_move(window: QWidget, press_global: QPoint) -> bool | None
     if not state[0] & _X11_BUTTON1_MASK:
         return None
 
-    handle = window.windowHandle()
-    if handle is None:
-        return False
-    return bool(handle.startSystemMove())
+    root = lib.XDefaultRootWindow(display)
+    ratio = float(window.devicePixelRatioF() or 1.0)
+    event = _XClientMessageEvent()
+    event.type = 33  # ClientMessage
+    event.window = int(window.winId())
+    event.message_type = lib.XInternAtom(display, b"_NET_WM_MOVERESIZE", 0)
+    event.format = 32
+    event.data[0] = round(press_global.x() * ratio)
+    event.data[1] = round(press_global.y() * ratio)
+    event.data[2] = _X11_MOVERESIZE_MOVE
+    event.data[3] = 1  # Button1
+    event.data[4] = 1  # application source
+
+    # Release Qt's implicit pointer grab so the window manager can take over.
+    lib.XUngrabPointer(display, 0)
+    lib.XSendEvent(
+        display,
+        root,
+        0,
+        _X11_SUBSTRUCTURE_EVENT_MASK,
+        ctypes.pointer(event),
+    )
+    lib.XSync(display, 0)
+    return True
+
+
+def _x11_send_button_release(window: QWidget) -> None:
+    """Deliver the compositor-consumed release to Qt's input state.
+
+    During a system move the compositor grabs the pointer, so Qt never sees
+    the physical button release. Without this synthetic release the left
+    button stays down in Qt's input state and blocks hover until the next
+    click inside the window.
+    """
+    lib = _x11_library()
+    display = _x11_display()
+    if lib is None or display is None:
+        return
+    state = _x11_pointer_state()
+    if state is None:
+        return
+    _mask, root_x, root_y = state
+    ratio = float(window.devicePixelRatioF() or 1.0)
+    global_pos = QPoint(round(root_x / ratio), round(root_y / ratio))
+    local = window.mapFromGlobal(global_pos)
+    buffer = _XEventBuffer()
+    event_ptr = ctypes.cast(buffer, ctypes.POINTER(_XButtonEvent))
+    event = event_ptr.contents
+    event.type = _X11_BUTTON_RELEASE
+    event.serial = 0
+    event.send_event = 1
+    event.display = display
+    event.window = int(window.winId())
+    event.root = lib.XDefaultRootWindow(display)
+    event.subwindow = 0
+    event.time = 0
+    event.x = round(local.x() * ratio)
+    event.y = round(local.y() * ratio)
+    event.x_root = root_x
+    event.y_root = root_y
+    event.state = 0
+    event.button = 1  # Button1
+    event.same_screen = 1
+    lib.XSendEvent(display, int(window.winId()), 0, 0, event_ptr)
+    lib.XSync(display, 0)
 
 
 class _ElidedLabel(QLabel):
@@ -516,6 +637,9 @@ class WindowTitleBar(QWidget):
             return
         mask, _root_x, root_y = state
         if not mask & _X11_BUTTON1_MASK:
+            window = self.window()
+            if window is not None and QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+                _x11_send_button_release(window)
             self._move_watch.stop()
             return
         if _pointer_is_at_a_screen_top(root_y):

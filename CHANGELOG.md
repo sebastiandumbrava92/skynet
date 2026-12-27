@@ -129,13 +129,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Clicking or dragging the client-side title bar no longer leaves Qt's left
-  mouse button stuck down after the compositor takes over the pointer grab.
-  Hover and click interaction with the **New chat** brain animation (and the
-  rest of the window content) now works immediately without clicking inside
-  the window first. The title bar starts the move through Qt's
-  `QWindow.startSystemMove` while handling the press, keeping the press
-  position as the move origin and letting Qt process the release it
-  previously missed.
+  mouse button stuck down after the compositor takes over the pointer grab,
+  and side snapping now commits on the release that reaches the screen edge.
+  The title bar sends the EWMH `_NET_WM_MOVERESIZE` move request itself on the
+  press so Qt cannot emit `_NET_WM_MOVERESIZE_CANCEL` on release, which made
+  Cinnamon/Muffin drop the tile preview until the next click. Once the
+  physical button is released, the title bar delivers a synthetic release to
+  restore Qt's input state, so hover and click interaction with the **New
+  chat** brain animation (and the rest of the window content) works
+  immediately without clicking inside the window first.
 
 ### Changed
 

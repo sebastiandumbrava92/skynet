@@ -188,12 +188,14 @@ def test_title_bar_starts_the_move_on_press_with_the_press_position(qtbot, monke
     assert fake.handle.calls == 0
 
 
-def test_x11_start_system_move_goes_through_qt(qtbot, monkeypatch):
-    """Qt must dispatch the move so it can recover from the compositor grab.
+def test_x11_start_system_move_sends_ewmh_without_qt_cancel(qtbot, monkeypatch):
+    """The move must use EWMH directly so Qt cannot cancel a side snap.
 
-    Sending ``_NET_WM_MOVERESIZE`` over Xlib bypasses Qt's system-move state:
-    the compositor consumes the release and Qt leaves the left button stuck
-    down, blocking hover on the New chat brain until the next click.
+    Qt's ``startSystemMove`` emits ``_NET_WM_MOVERESIZE_CANCEL`` from its
+    XInput2 slave-release path. Cinnamon/Muffin treats that cancel as ending
+    the grab without committing the tile preview, so the window only snaps
+    after another click. Sending the EWMH message ourselves keeps the press
+    anchor and avoids the cancel message.
     """
     from PySide6.QtCore import QPoint
 
@@ -214,18 +216,127 @@ def test_x11_start_system_move_goes_through_qt(qtbot, monkeypatch):
         def windowHandle(self):
             return self.handle
 
-    fake = _FakeWindow()
-    monkeypatch.setattr(window_chrome, "_x11_library", lambda: object())
-    monkeypatch.setattr(window_chrome, "_x11_display", lambda: object())
-    monkeypatch.setattr(
-        window_chrome, "_x11_pointer_state", lambda: (1 << 8, 100, 100))
-    assert window_chrome._x11_start_system_move(fake, QPoint(100, 100)) is True
-    assert fake.handle.calls == 1
+        def winId(self) -> int:
+            return 42
 
-    monkeypatch.setattr(
-        window_chrome, "_x11_pointer_state", lambda: (0, 100, 100))
+        def devicePixelRatioF(self) -> float:
+            return 1.0
+
+    sent: list[tuple[int, int, list[int]]] = []
+
+    class _FakeLib:
+        def XDefaultRootWindow(self, display) -> int:
+            return 7
+
+        def XInternAtom(self, display, name, only_if_exists) -> int:
+            assert name == b"_NET_WM_MOVERESIZE"
+            return 99
+
+        def XUngrabPointer(self, display, timestamp) -> int:
+            return 1
+
+        def XSendEvent(self, display, window, propagate, mask, event) -> int:
+            message = event.contents
+            sent.append((message.window, message.message_type, list(message.data)))
+            return 1
+
+        def XSync(self, display, discard) -> int:
+            return 0
+
+    fake = _FakeWindow()
+    monkeypatch.setattr(window_chrome, "_x11_library", lambda: _FakeLib())
+    monkeypatch.setattr(window_chrome, "_x11_display", lambda: object())
+    monkeypatch.setattr(window_chrome, "_x11_pointer_state", lambda: (1 << 8, 100, 100))
+    assert window_chrome._x11_start_system_move(fake, QPoint(100, 100)) is True
+    assert fake.handle.calls == 0
+    assert sent == [(42, 99, [100, 100, 8, 1, 1])]
+
+    monkeypatch.setattr(window_chrome, "_x11_pointer_state", lambda: (0, 100, 100))
     assert window_chrome._x11_start_system_move(fake, QPoint(100, 100)) is None
-    assert fake.handle.calls == 1
+    assert len(sent) == 1
+
+
+def test_x11_synthetic_release_clears_qt_input_state(qtbot, monkeypatch):
+    import ctypes
+
+    from PySide6.QtCore import QPoint
+
+    from skynet.ui.shared import window_chrome
+
+    class _FakeWindow:
+        def winId(self) -> int:
+            return 42
+
+        def devicePixelRatioF(self) -> float:
+            return 2.0
+
+        def mapFromGlobal(self, point):
+            assert point == QPoint(50, 100)
+            return QPoint(10, 20)
+
+    sent = []
+
+    class _FakeLib:
+        def XDefaultRootWindow(self, display) -> int:
+            return 7
+
+        def XSendEvent(self, display, window, propagate, mask, event) -> int:
+            release = event.contents
+            sent.append(
+                (
+                    release.type,
+                    release.window,
+                    release.root,
+                    release.x,
+                    release.y,
+                    release.x_root,
+                    release.y_root,
+                    release.state,
+                    release.button,
+                    release.same_screen,
+                )
+            )
+            return 1
+
+        def XSync(self, display, discard) -> int:
+            return 0
+
+    monkeypatch.setattr(window_chrome, "_x11_library", lambda: _FakeLib())
+    monkeypatch.setattr(window_chrome, "_x11_display", lambda: ctypes.c_void_p(1234))
+    monkeypatch.setattr(window_chrome, "_x11_pointer_state", lambda: (0, 100, 200))
+    window_chrome._x11_send_button_release(_FakeWindow())
+    assert sent == [(5, 42, 7, 20, 40, 100, 200, 0, 1, 1)]
+
+
+def test_title_bar_releases_qt_button_after_a_compositor_move(qtbot, monkeypatch):
+    """The compositor consumes the release; the watcher must restore Qt's state."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QWidget
+
+    from skynet.ui.shared import window_chrome
+    from skynet.ui.shared.window_chrome import WindowTitleBar
+
+    class _FakeApp:
+        @staticmethod
+        def mouseButtons():
+            return Qt.MouseButton.LeftButton
+
+    host = QWidget()
+    qtbot.addWidget(host)
+    bar = WindowTitleBar(host)
+    released: list[object] = []
+    monkeypatch.setattr(window_chrome, "_x11_pointer_state", lambda: (0, 10, 10))
+    monkeypatch.setattr(
+        window_chrome,
+        "_x11_send_button_release",
+        lambda window: released.append(window),
+    )
+    monkeypatch.setattr(window_chrome, "QApplication", _FakeApp)
+
+    bar._move_watch.start()
+    bar._watch_system_move()
+    assert not bar._move_watch.isActive()
+    assert released == [host]
 
 
 def test_title_bar_falls_back_to_qt_when_x11_cannot_start(qtbot, monkeypatch):
