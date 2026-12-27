@@ -62,3 +62,25 @@ def test_shutdown_flushes_a_pending_snapshot(qapp):
         assert store.snapshots == [{"revision": 1}]
     finally:
         coordinator.shutdown(timeout=1.0)
+
+
+def test_incomplete_secure_erase_emits_one_warning(qapp):
+    class FailingStore(FakeStore):
+        def save(self, snapshot):
+            super().save(snapshot)
+            return False
+
+    store = FailingStore()
+    coordinator = SaveCoordinator(store)
+    warnings = []
+    coordinator.warning.connect(warnings.append)
+    try:
+        coordinator.submit({"revision": 1})
+        assert coordinator.flush(timeout=2.0)
+        coordinator.submit({"revision": 2})
+        assert coordinator.flush(timeout=2.0)
+        qapp.processEvents()
+        assert len(warnings) == 1
+        assert "secure erasure" in warnings[0].lower()
+    finally:
+        coordinator.shutdown(timeout=1.0)

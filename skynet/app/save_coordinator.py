@@ -28,7 +28,7 @@ def _save_without_cyclic_gc(store, snapshot):
     enabled = gc.isenabled()
     gc.disable()
     try:
-        store.save(snapshot)
+        return store.save(snapshot)
     finally:
         if enabled:
             gc.enable()
@@ -43,6 +43,7 @@ class SaveCoordinator(QObject):
     """
 
     failed = Signal(str)
+    warning = Signal(str)
 
     def __init__(self, store, parent=None):
         super().__init__(parent)
@@ -52,6 +53,7 @@ class SaveCoordinator(QObject):
         self._writing = False
         self._closing = False
         self._last_error = ""
+        self._secure_warning_active = False
         store._save_coordinator = self
         self._thread = threading.Thread(
             target=self._run, name="skynet-config-writer", daemon=True
@@ -85,11 +87,20 @@ class SaveCoordinator(QObject):
                 self._writing = True
             try:
                 with perf_span("save.write"):
-                    _save_without_cyclic_gc(self.store, snapshot)
+                    secure_erased = _save_without_cyclic_gc(self.store, snapshot)
                 # Return freed serialization arenas to the OS. This runs on
                 # the writer thread, never the GUI thread.
                 trim_allocator()
                 self._last_error = ""
+                if secure_erased is False:
+                    if not self._secure_warning_active:
+                        self._secure_warning_active = True
+                        self.warning.emit(
+                            "Conversations were deleted, but secure erasure "
+                            "could not finish. It remains pending and will be "
+                            "retried.")
+                else:
+                    self._secure_warning_active = False
             except OSError as exc:
                 self._last_error = str(exc)
                 log.error("Could not save profile: %s", exc)

@@ -155,7 +155,8 @@ class ConversationRepository:
         if callable(ack_paged):
             ack_paged(count)
 
-    def ack_saved(self, dirty_revisions, deleted_revisions, secure_revision=None):
+    def ack_saved(self, dirty_revisions, deleted_revisions, secure_revision=None,
+                  *, secure_erased=True):
         """Clear revisions that were successfully written by the writer."""
         acked_ids: list[str] = []
         with self._lock:
@@ -171,7 +172,8 @@ class ConversationRepository:
             for chat_id, revision in (deleted_revisions or {}).items():
                 if self._deleted.get(chat_id) == revision:
                     self._deleted.pop(chat_id, None)
-            if (secure_revision is not None
+            if (secure_erased
+                    and secure_revision is not None
                     and self._secure_delete_revision == secure_revision):
                 self._secure_delete_revision = None
         for chat_id in acked_ids:
@@ -520,7 +522,7 @@ class ConversationRepository:
             "recovery": deepcopy(recovery) if isinstance(recovery, dict) else {},
         }
 
-        def _ack(failed_ids=None):
+        def _ack(failed_ids=None, *, secure_erased=True):
             failed = set(failed_ids or ())
             if failed:
                 acked_dirty = {
@@ -536,7 +538,9 @@ class ConversationRepository:
                 acked_appends = append_acks
             for chat_id, (revision, count) in acked_appends.items():
                 self.ack_appends(chat_id, revision, count)
-            self.ack_saved(acked_dirty, deleted_revisions, secure_revision)
+            self.ack_saved(
+                acked_dirty, deleted_revisions, secure_revision,
+                secure_erased=secure_erased)
 
         snapshot["_after_save"] = _ack
         return snapshot

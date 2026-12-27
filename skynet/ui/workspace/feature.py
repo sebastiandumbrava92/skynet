@@ -303,9 +303,15 @@ class WorkspaceFeature:
             raise RuntimeError("Workspace requires a save coordinator factory")
         self.save_coordinator = self.save_coordinator_factory(self.store, self.parent)
         self.save_coordinator.failed.connect(self._report_save_failure)
+        warning = getattr(self.save_coordinator, "warning", None)
+        if warning is not None:
+            warning.connect(self._report_save_warning)
 
     def _report_save_failure(self, message):
         self.status.show(message, 8000)
+
+    def _report_save_warning(self, message):
+        self.status.show(message, 10000)
 
     def _shutdown_saves(self):
         coordinator = self.save_coordinator

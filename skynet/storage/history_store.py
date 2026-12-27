@@ -15,6 +15,7 @@ from skynet.domain.chat_data import (
     search_scopes,
     search_terms,
 )
+from skynet.storage.config_store import atomic_write_text
 from skynet.storage.history_codec import (
     _CHAT_COLUMN_KEYS,
     _clear_chat_metadata,
@@ -93,6 +94,10 @@ class HistoryStore:
     def path(self) -> Path:
         return self.storage.db_path
 
+    @property
+    def _secure_delete_marker(self) -> Path:
+        return self.path.with_name(self.path.name + ".secure-delete-pending")
+
     # -- connection and schema ------------------------------------------------
 
     def _precreate(self) -> None:
@@ -106,8 +111,10 @@ class HistoryStore:
             os.close(fd)
 
     def _repair_modes(self) -> None:
-        for suffix in ("", "-wal", "-shm"):
-            candidate = Path(str(self.path) + suffix)
+        candidates = [Path(str(self.path) + suffix)
+                      for suffix in ("", "-wal", "-shm")]
+        candidates.append(self._secure_delete_marker)
+        for candidate in candidates:
             if candidate.exists():
                 apply_private_mode(candidate, 0o600)
 
@@ -525,13 +532,15 @@ class HistoryStore:
              limits: HistoryLimits | None = None,
              normalized: bool = False,
              append_changes: dict | None = None,
-             failed_ids: set[str] | None = None) -> None:
+             failed_ids: set[str] | None = None) -> bool:
         """Write the supplied changed conversations and explicit deletions.
 
         The caller supplies only dirty chats. Omitted conversations are left
         untouched so a second writer cannot delete rows it never knew about.
         When ``secure_delete`` is set, a delete also vacuums the database so
-        the removed rows are not left behind in free pages.
+        the removed rows are not left behind in free pages. A persisted
+        pending marker lets a failed or interrupted erase be retried later.
+        Returns ``True`` when no secure erase remains pending.
         ``limits`` applies persisted-history detail and search-scope policy.
         ``normalized`` means the caller already produced disposable,
         schema-normalized chats, so no second full copy is needed.
@@ -543,68 +552,91 @@ class HistoryStore:
             chat_id for chat_id in (deleted_chat_ids or ())
             if isinstance(chat_id, str) and chat_id
         }
+        pending_erase = bool(secure_delete or self.has_pending_secure_delete())
         if not chats and not deleted:
-            return
+            if not pending_erase:
+                return True
+            self.connection()
+            return self._complete_secure_delete()
         connection = self.connection()
         full_writes = self._full_write_candidates(
             connection, chats, deleted, limits, normalized, append_changes,
             failed_ids=failed_ids)
         if not full_writes and not deleted:
-            return
+            if not pending_erase:
+                return True
+            return self._complete_secure_delete()
 
+        if pending_erase:
+            self._mark_secure_delete_pending()
         existing = self._existing_hashes(connection, full_writes)
 
-        with connection:
-            changed: list[tuple] = []
-            message_changes: list[tuple[str, list[tuple]]] = []
-            for chat, is_normalized in full_writes:
-                chat_id = chat["id"]
-                raw_messages = chat.get("messages")
-                raw_project_root = chat.get("project_root", "")
+        secure_pragma = False
+        if secure_delete and deleted:
+            try:
+                connection.execute("PRAGMA secure_delete = ON")
+                secure_pragma = True
+            except sqlite3.DatabaseError as exc:
+                log.warning("Could not enable secure_delete for deletion: %s", exc)
+        try:
+            with connection:
+                changed: list[tuple] = []
+                message_changes: list[tuple[str, list[tuple]]] = []
+                for chat, is_normalized in full_writes:
+                    chat_id = chat["id"]
+                    raw_messages = chat.get("messages")
+                    raw_project_root = chat.get("project_root", "")
+                    try:
+                        # Capture exact snapshots before normalization strips the
+                        # transient revision_snapshot key from shared message dicts.
+                        record_chat_revisions(
+                            connection, chat_id, raw_messages,
+                            project_root=raw_project_root)
+                        if is_normalized:
+                            conversation = chat
+                            for key in _CHAT_COLUMN_KEYS:
+                                conversation.pop(key, None)
+                        else:
+                            source = {
+                                key: value for key, value in chat.items()
+                                if key not in _CHAT_COLUMN_KEYS
+                            }
+                            conversation = Chat.from_dict(source).to_dict()
+                        row, message_rows, digest = _prepare_conversation(
+                            conversation, limits)
+                    except (TypeError, ValueError) as exc:
+                        if failed_ids is not None:
+                            failed_ids.add(chat_id)
+                        log.warning("Skipping unserializable conversation %s: %s", chat_id, exc)
+                        continue
+                    if existing.get(chat_id) == digest:
+                        continue
+                    changed.append(row)
+                    message_changes.append((chat_id, message_rows))
+                if changed:
+                    connection.executemany(_UPSERT, changed)
+                for chat_id, message_rows in message_changes:
+                    _sync_message_rows(connection, chat_id, message_rows)
+                if deleted:
+                    for chat_id in deleted:
+                        delete_chat_revisions(connection, chat_id)
+                    connection.executemany(
+                        "DELETE FROM conversation_messages WHERE conversation_id = ?",
+                        [(chat_id,) for chat_id in deleted],
+                    )
+                    connection.executemany(
+                        "DELETE FROM conversations WHERE id = ?",
+                        [(chat_id,) for chat_id in deleted],
+                    )
+        finally:
+            if secure_pragma:
                 try:
-                    # Capture exact snapshots before normalization strips the
-                    # transient revision_snapshot key from shared message dicts.
-                    record_chat_revisions(
-                        connection, chat_id, raw_messages,
-                        project_root=raw_project_root)
-                    if is_normalized:
-                        conversation = chat
-                        for key in _CHAT_COLUMN_KEYS:
-                            conversation.pop(key, None)
-                    else:
-                        source = {
-                            key: value for key, value in chat.items()
-                            if key not in _CHAT_COLUMN_KEYS
-                        }
-                        conversation = Chat.from_dict(source).to_dict()
-                    row, message_rows, digest = _prepare_conversation(
-                        conversation, limits)
-                except (TypeError, ValueError) as exc:
-                    if failed_ids is not None:
-                        failed_ids.add(chat_id)
-                    log.warning("Skipping unserializable conversation %s: %s", chat_id, exc)
-                    continue
-                if existing.get(chat_id) == digest:
-                    continue
-                changed.append(row)
-                message_changes.append((chat_id, message_rows))
-            if changed:
-                connection.executemany(_UPSERT, changed)
-            for chat_id, message_rows in message_changes:
-                _sync_message_rows(connection, chat_id, message_rows)
-            if deleted:
-                for chat_id in deleted:
-                    delete_chat_revisions(connection, chat_id)
-                connection.executemany(
-                    "DELETE FROM conversation_messages WHERE conversation_id = ?",
-                    [(chat_id,) for chat_id in deleted],
-                )
-                connection.executemany(
-                    "DELETE FROM conversations WHERE id = ?",
-                    [(chat_id,) for chat_id in deleted],
-                )
-        if deleted and secure_delete:
-            self.vacuum()
+                    connection.execute("PRAGMA secure_delete = OFF")
+                except sqlite3.DatabaseError as exc:
+                    log.warning("Could not restore secure_delete pragma: %s", exc)
+        if pending_erase:
+            return self._complete_secure_delete()
+        return True
 
     def compact_all(self, limits: HistoryLimits | None = None, *,
                     cancelled=None) -> int:
@@ -732,12 +764,46 @@ class HistoryStore:
             "legacy_conversations": legacy,
         }
 
+    def _mark_secure_delete_pending(self) -> None:
+        try:
+            atomic_write_text(self._secure_delete_marker, "pending\n")
+        except OSError as exc:
+            log.warning("Could not record pending secure delete: %s", exc)
+
+    def _clear_secure_delete_pending(self) -> None:
+        try:
+            self._secure_delete_marker.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not clear pending secure delete marker: %s", exc)
+
+    def has_pending_secure_delete(self) -> bool:
+        """Return whether a secure erase still needs to be retried."""
+        try:
+            return self._secure_delete_marker.exists()
+        except OSError:
+            return False
+
+    def _complete_secure_delete(self) -> bool:
+        if self.vacuum():
+            self._clear_secure_delete_pending()
+            return True
+        self._mark_secure_delete_pending()
+        return False
+
+    def retry_secure_delete_pending(self) -> bool:
+        """Retry an incomplete secure erase, returning True when none remains."""
+        if not self.has_pending_secure_delete():
+            return True
+        return self._complete_secure_delete()
+
     def vacuum(self) -> bool:
         """Rewrite the database so deleted rows are not left in free pages.
 
         This is best-effort and deliberately runs outside the delete
         transaction. A failure is logged but never re-raises, so it cannot
-        undo a deletion that already committed.
+        undo a deletion that already committed. Returns ``False`` unless both
+        the rewrite and the WAL truncation finish, because otherwise deleted
+        page images can remain in the database or WAL files.
         """
         try:
             connection = self.connection()
@@ -751,10 +817,14 @@ class HistoryStore:
             # VACUUM writes through the WAL; discard old frames so the
             # pre-compaction page images do not stay in history.db-wal.
             result = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-            if result is not None and int(result[0]):
-                log.info("Conversation database WAL is busy; checkpoint deferred")
+            if result is None or int(result[0]):
+                log.warning(
+                    "Conversation database WAL checkpoint is busy; "
+                    "secure erase is incomplete")
+                return False
         except sqlite3.DatabaseError as exc:
             log.warning("Could not checkpoint conversation database: %s", exc)
+            return False
         return True
 
     def clear(self) -> int:
@@ -763,18 +833,19 @@ class HistoryStore:
         count = int(
             connection.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
         )
+        self._mark_secure_delete_pending()
         if not count:
             # Earlier per-row deletes may have left payload bytes in free
             # pages; compact them even though there is no row to remove now.
             with connection:
                 delete_all_revisions(connection)
-            self.vacuum()
+            self._complete_secure_delete()
             return 0
         with connection:
             connection.execute("DELETE FROM conversation_messages")
             connection.execute("DELETE FROM conversations")
             delete_all_revisions(connection)
-        self.vacuum()
+        self._complete_secure_delete()
         return count
 
     # -- lifecycle and diagnostics -------------------------------------------

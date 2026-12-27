@@ -126,6 +126,7 @@ class SkynetStore:
 
         try:
             chats = self._history.load_all()
+            secure_erased = self._history.retry_secure_delete_pending()
         finally:
             # Release the startup reader so the writer thread can run exclusive
             # maintenance such as VACUUM without contending with this connection.
@@ -133,6 +134,13 @@ class SkynetStore:
         self.load_warning = _combine_warning(
             self.load_warning, self._history.load_warning
         )
+        if not secure_erased:
+            self.load_warning = _combine_warning(
+                self.load_warning,
+                "Secure deletion of conversations could not be completed. "
+                "Deleted data may remain on disk; it will be retried on the "
+                "next save.",
+            )
 
         data = dict(config)
         data["chats"] = chats
@@ -214,7 +222,7 @@ class SkynetStore:
         """Return persisted exact file revisions for one conversation."""
         return self._history.load_file_revisions(chat_id)
 
-    def save(self, data):
+    def save(self, data) -> bool:
         self._ensure_profile_lock()
         if self._load_failed:
             raise OSError(
@@ -246,11 +254,12 @@ class SkynetStore:
         self._recovery.save(recovery)
 
         failed_ids: set[str] = set()
+        secure_erased = True
         if settings.get("save_history", True):
             self._history_cleared = False
             chats = data.get("chats")
             if isinstance(chats, list):
-                self._history.sync(
+                secure_erased = self._history.sync(
                     chats,
                     data.get("deleted_chat_ids"),
                     secure_delete=data.get("secure_delete") is True,
@@ -259,24 +268,36 @@ class SkynetStore:
                     append_changes=data.get("_append_changes"),
                     failed_ids=failed_ids,
                 )
+            else:
+                secure_erased = self._history.retry_secure_delete_pending()
         elif not self._history_cleared:
             cleared = self._history.clear()
             self._history_cleared = True
+            secure_erased = not self._history.has_pending_secure_delete()
             if cleared:
                 log.info("Removed %s saved conversations (history saving disabled)", cleared)
+        else:
+            secure_erased = self._history.retry_secure_delete_pending()
 
         after_save = data.get("_after_save")
         if callable(after_save):
             try:
                 if failed_ids:
                     try:
-                        after_save(failed_ids)
+                        after_save(failed_ids, secure_erased=secure_erased)
+                    except TypeError:
+                        try:
+                            after_save(failed_ids)
+                        except TypeError:
+                            after_save()
+                else:
+                    try:
+                        after_save(secure_erased=secure_erased)
                     except TypeError:
                         after_save()
-                else:
-                    after_save()
             except Exception:  # boundary: best-effort
                 log.exception("Could not acknowledge saved conversation revisions")
+        return secure_erased
 
     def _prepare_connections(self, source_connections):
         profiles = []
