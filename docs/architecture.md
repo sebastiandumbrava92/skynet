@@ -81,7 +81,7 @@ private methods. The import-linter contracts and
 | `skynet/ui/inspector` | Turn inspection, activity, diffs, timing, and traces |
 | `skynet/ui/file_viewer` | Read-only file and revision viewer |
 | `skynet/graph` | Qt-free conversation action-graph builder, layout, and view state |
-| `graphcore/` | Vendored graph model, layout, and Qt canvas used by `skynet/graph` |
+| `graphcore/` | Vendored graph model, view protocols, and Qt canvas/presenter used by `skynet/graph` and Inspect → Graph |
 | `skynet/ui/dashboard`, `ui/prompts`, `ui/workspace` | Supporting surfaces |
 | `skynet/ui/shared` | Theme, widgets, motion, focus, localization, and constants |
 | `skynet/ui/ports` | Explicit host adapters between feature objects and the composition root |
@@ -89,9 +89,10 @@ private methods. The import-linter contracts and
 ### Vendored graphcore
 
 The graph engine is a top-level `graphcore/` package inside this repository. It
-is copied from the upstream graphcore project and keeps its relative imports
-and `py.typed` marker. A small documented canvas patch adds edge draw-on
-progress for the live graph. Setuptools packages
+is copied from the upstream graphcore project, trimmed to the model, protocol,
+canvas, and presenter seams Skynet uses, and keeps its relative imports and
+`py.typed` marker. A small documented canvas patch adds edge draw-on progress
+for the live graph. Setuptools packages
 `graphcore*` alongside `skynet*`, `MANIFEST.in` includes its Python and typing
 files, and the PyInstaller spec collects its submodules. Ruff excludes the
 directory because it keeps its upstream formatting and lint baseline. There is

@@ -347,9 +347,6 @@ class SignalBars(QWidget):
             newer_time, newer_value, newer_bands = sample_time, value, bands
         return 0.0, ()
 
-    def _history_sample(self, moment: float) -> float:
-        return self._history_frame(moment)[0]
-
     @staticmethod
     def _spectral_gain(bands, distance: float) -> float:
         if not bands:

@@ -266,16 +266,6 @@ class ShellView(QWidget):
             return False
         return self._select_key(key, focus=True)
 
-    def focus_event(self, event_id):
-        event_id = str(event_id or "")
-        if not event_id:
-            return False
-        for turn in self._all_turns:
-            for entry in turn.entries:
-                if entry.event_id == event_id or entry.key == event_id:
-                    return self.focus_key(entry.key)
-        return False
-
     def search_documents(self):
         documents = []
         for turn in self._all_turns:

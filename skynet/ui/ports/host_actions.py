@@ -606,14 +606,6 @@ class HostRuntimeActions(HostPageActions):
         if callable(setter):
             setter()
 
-    def set_brain_state(self, state):
-        """Compatibility bridge for terminal brain transitions."""
-        normalized = str(state or "idle").strip().lower()
-        if normalized == "done":
-            self.finish_brain_activity()
-        elif normalized == "error":
-            self.error_brain_activity()
-
     def scroll_repaint_batch(self, widget):
         """Batch a synchronous widget mutation as one scroll repaint.
 

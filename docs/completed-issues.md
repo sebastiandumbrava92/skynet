@@ -1,8 +1,8 @@
 # Completed Review Items
 
-Archive of fixes from the project-review backlog in [`../ISSUES.md`](../ISSUES.md).
-These entries are kept for rationale and regression-test references; the live
-backlog no longer includes completed work.
+Archive of fixes from the retired project-review backlog. These entries are
+kept for rationale and regression-test references; the backlog file was removed
+once the remaining work was resolved or dropped.
 
 _Archived from the working tree on 2026-12-15._
 

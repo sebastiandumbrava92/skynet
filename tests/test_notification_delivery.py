@@ -96,9 +96,6 @@ class RoutingOwner(ProductNotificationMixin):
 
 class FakeBackend:
     name = "fake"
-    supports_actions = False
-    supports_replace = False
-    supports_close = True
 
     def __init__(self):
         self.closed = []

@@ -5,9 +5,6 @@ from __future__ import annotations
 import bisect
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
-
-from PySide6.QtGui import QPainter
 
 from skynet.ui.chat.navigation.model import NavigationSnapshot, TurnSnapshot
 
@@ -111,31 +108,3 @@ class NavigationFrame:
     marker_span: tuple[float, float] | None
     marker_opacity: float
     spin_phase: int
-
-
-class MinimapStyle(Protocol):
-    spec: StyleSpec
-
-    def set_turns(self, snapshot: NavigationSnapshot, *, previous_last,
-                  ignore_running_transition: bool,
-                  ignore_next_entrance: bool, now: float) -> None: ...
-
-    def reset(self, now: float) -> None: ...
-
-    def note_activity(self, characters: int, now: float) -> None: ...
-
-    def advance(self, dt_ms: float, now: float) -> bool: ...
-
-    def snap(self, now: float, *, reduced_motion: bool) -> None: ...
-
-    def pending(self, now: float) -> bool: ...
-
-    def requires_spin(self) -> bool: ...
-
-    def draft_visible(self) -> bool: ...
-
-    def layout(self, snapshot: NavigationSnapshot, width: float,
-               height: float) -> StyleLayout: ...
-
-    def paint(self, painter: QPainter, frame: NavigationFrame,
-              layout: StyleLayout) -> None: ...

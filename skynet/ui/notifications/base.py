@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
 
 from skynet.notifications import NotificationEvent
 
@@ -40,25 +39,3 @@ class DeliveryPlan:
 
 
 ActivateCallback = Callable[[], None]
-
-
-class NotificationBackend(Protocol):
-    """Interface implemented by every delivery channel."""
-
-    name: str
-    supports_actions: bool
-    supports_replace: bool
-    supports_close: bool
-
-    def available(self) -> bool: ...
-
-    def notify(
-        self,
-        event: NotificationEvent,
-        plan: DeliveryPlan,
-        on_activate: ActivateCallback | None = None,
-    ) -> str: ...
-
-    def close(self, handle: str) -> None: ...
-
-    def close_all(self) -> None: ...

@@ -22,9 +22,6 @@ class MirrorController:
         chat_id = str(chat_id or "")
         return chat_id in self._windows
 
-    def mirror_for(self, chat_id):
-        return self._windows.get(str(chat_id or ""))
-
     def drafts_for(self, chat_id):
         return self._drafts.get(str(chat_id or ""), {})
 
@@ -162,14 +159,6 @@ class MirrorController:
 
     def error_brain_activity(self):
         self._for_each_brain_mark("error_activity")
-
-    def set_brain_state(self, state):
-        """Compatibility bridge for terminal brain transitions."""
-        normalized = str(state or "idle").strip().lower()
-        if normalized == "done":
-            self.finish_brain_activity()
-        elif normalized == "error":
-            self.error_brain_activity()
 
     def apply_presentation_layout(self, style_id=None):
         for window in list(self._windows.values()):

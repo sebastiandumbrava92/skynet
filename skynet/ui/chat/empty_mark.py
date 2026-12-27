@@ -249,22 +249,6 @@ class EmptyChatMark(BrainMarkSurface):
         return brain_infinity_blend_pixmap(
             index, index + 1, blend, mark_size, render_dpr)
 
-    def _glow_frame_state(self):
-        """Return ``(frame_index, half_step)`` for smooth slideshow bloom."""
-        index, blend = self._active_frame_state()
-        if blend >= 0.75 and index < BRAIN_INFINITY_FRAME_COUNT - 1:
-            return index + 1, 0
-        if blend >= 0.25 and index < BRAIN_INFINITY_FRAME_COUNT - 1:
-            return index, 1
-        return index, 0
-
-    def _glow_frame_index(self):
-        """Return the nearest slideshow frame for the soft bloom source."""
-        index, blend = self._active_frame_state()
-        if blend >= 0.5 and index < BRAIN_INFINITY_FRAME_COUNT - 1:
-            index += 1
-        return index
-
     def _glow_source_pixmap(self, size):
         index, blend = self._glow_blend_state()
         if blend > 0.001 and index < BRAIN_INFINITY_FRAME_COUNT - 1:

@@ -32,18 +32,6 @@ _MOTION_LEVELS = frozenset({"full", "subtle", "off"})
 _DEFAULT_ENTER_REGION_PX = 2000
 
 
-def _clamp(value, low, high):
-    return max(low, min(high, value))
-
-
-def normalize_highlight_strength(value) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        number = 100.0
-    return _clamp(number, 0.0, 100.0) / 100.0
-
-
 def resolve_motion(settings) -> ResolvedMotion:
     """Resolve the Animations settings into a Qt-free policy value.
 

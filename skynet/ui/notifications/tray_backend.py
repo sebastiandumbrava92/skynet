@@ -15,9 +15,6 @@ class TrayBackend:
     """
 
     name = "tray"
-    supports_actions = False
-    supports_replace = False
-    supports_close = True
 
     def __init__(self):
         self._tray: QSystemTrayIcon | None = None

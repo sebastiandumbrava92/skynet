@@ -75,9 +75,6 @@ class ChatScrollMixin:
     def scroll_following(self):
         return self._scroll_state_value().follow
 
-    def scroll_unread(self):
-        return self._scroll_state_value().unread
-
     def scroll_render_revision(self):
         return self._scroll_state_value().render_revision
 

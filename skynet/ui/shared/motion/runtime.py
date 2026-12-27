@@ -111,12 +111,6 @@ class MotionDirector(RevealSetupMixin, AppendRevealMixin, HandoffFadeMixin, QObj
         if not self._resolved.interface_enabled:
             self.cancel()
 
-    def apply_policy(self, resolved: ResolvedMotion):
-        self._resolved = resolved
-        self.cancel_reveals()
-        if not resolved.interface_enabled:
-            self.cancel()
-
     def refresh_theme(self):
         """Recolour active snapshot overlays after the theme palette changes."""
         for token in list(self._tokens.values()):
@@ -286,13 +280,6 @@ class MotionDirector(RevealSetupMixin, AppendRevealMixin, HandoffFadeMixin, QObj
 
     def _key(self, token, target):
         return token if token is not None else id(target)
-
-    def is_busy(self, token):
-        key = token if token is not None else None
-        if key is None:
-            return bool(self._tokens)
-        entry = self._tokens.get(key)
-        return entry is not None and entry.mode is not RevealMode.IDLE
 
     def _schedule(self, slot, target, token, *, debounce_ms, spec_override=None,
                   region=None, cells=None, all_cells=None):
@@ -838,12 +825,6 @@ class NullMotionDirector:
 
     def refresh(self):
         return None
-
-    def apply_policy(self, _resolved):
-        return None
-
-    def is_busy(self, _token=None):
-        return False
 
     def mount(self, _target, token=None, *, region=None, cells=None):
         return None

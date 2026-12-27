@@ -27,9 +27,6 @@ class MirrorChatPageActions(HostChatPageActions):
     def update_window_title(self):
         self._host.mirror_window.refresh_header()
 
-    def open_mirror(self):
-        self._host.focus()
-
     def mirror_state(self, _chat_id=None):
         return (False, False)
 

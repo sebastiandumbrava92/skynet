@@ -1,4 +1,4 @@
-"""Settings -> Animations: response motion, highlights, and global motion."""
+"""Settings -> Animations: response motion and composer glow."""
 
 from __future__ import annotations
 
@@ -8,31 +8,22 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
 
 from skynet.settings import (
     COMPOSER_GLOW_STYLE_CHOICES,
-    DEFAULT_HIGHLIGHT,
     GLOW_STYLE_DESCRIPTIONS,
     INSANE_INTENSITY,
     MOTION_INTENSITY_ALL_CHOICES,
     normalize_composer_glow_style,
-    normalize_glyph_effect,
-    normalize_highlight,
     normalize_motion_color,
     normalize_motion_intensity,
 )
-from skynet.ui.settings.controls import (
-    ChoiceChips,
-    MotionColorPicker,
-    MotionEffectPicker,
-)
+from skynet.ui.settings.controls import ChoiceChips
 from skynet.ui.settings.motion_picker import (
     MOTION_NONE_VALUE,
-    HighlightPicker,
     MotionPicker,
 )
 from skynet.ui.shared.motion import (
@@ -223,55 +214,6 @@ class AnimationsSettingsPageMixin:
         intensity_row.addWidget(self.motion_intensity_chips, 1)
         card.addLayout(intensity_row)
 
-    def _add_effects_controls(self, card):
-        card.addWidget(label("Effects"))
-        self.motion_effect_picker = MotionEffectPicker(
-            normalize_glyph_effect(
-                self.settings.get("chat_output_glyph_effect")))
-        self.motion_effect_picker.changed.connect(
-            self._motion_effect_changed)
-        card.addWidget(self.motion_effect_picker)
-
-    def _make_highlight_card(self):
-        highlight = QFrame()
-        highlight.setProperty("last", True)
-        card = section_layout(highlight)
-        card.addLayout(self.actions.card_heading("star", "Highlight"))
-        self.highlight_picker = HighlightPicker(
-            normalize_highlight(
-                self.settings.get("chat_output_highlight", DEFAULT_HIGHLIGHT)))
-        self.highlight_picker.selected.connect(self._highlight_changed)
-        self.highlight_picker.preview_requested.connect(
-            self._preview_highlight_for)
-        self.highlight_picker.preview_cancelled.connect(
-            self._cancel_highlight_preview)
-        card.addWidget(self.highlight_picker)
-
-        card.addWidget(label("Effects"))
-        self.highlight_color_picker = MotionColorPicker(
-            normalize_motion_color(
-                self.settings.get("chat_output_highlight_color")))
-        self.highlight_color_picker.changed.connect(
-            self._highlight_color_changed)
-        card.addWidget(self.highlight_color_picker)
-
-        strength_row = QHBoxLayout()
-        strength_row.addWidget(QLabel("Strength"))
-        self.highlight_strength_slider = QSlider(Qt.Orientation.Horizontal)
-        self.highlight_strength_slider.setRange(0, 100)
-        self.highlight_strength_slider.setValue(
-            int(self.settings.get("chat_output_highlight_strength", 100)))
-        self.highlight_strength_label = label(
-            f"{self.highlight_strength_slider.value()}%")
-        self.highlight_strength_slider.valueChanged.connect(
-            self._highlight_strength_changed)
-        strength_row.addWidget(self.highlight_strength_slider, 1)
-        strength_row.addWidget(self.highlight_strength_label)
-        card.addLayout(strength_row)
-
-        self._sync_motion_controls()
-        return highlight
-
     # -- motion state -----------------------------------------------------
 
     def _chat_motion_flow(self):
@@ -283,17 +225,12 @@ class AnimationsSettingsPageMixin:
             return DEFAULT_MOTION_ID
         return value
 
-    def _motion_is_globally_off(self):
-        level = str(self.settings.get("motion_level", "full") or "full")
-        return level == "off" or bool(self.settings.get("reduced_motion", False))
-
     def _sync_motion_controls(self):
         level = str(self.settings.get("motion_level", "full") or "full")
         if self.settings.get("reduced_motion", False):
             level = "off"
         global_off = level == "off"
         flow = self._chat_motion_flow()
-        animate = flow != "off"
         if hasattr(self, "motion_picker"):
             self.motion_picker.set_current(flow)
             self.motion_picker.setEnabled(not global_off)
@@ -309,47 +246,14 @@ class AnimationsSettingsPageMixin:
                     getattr(self, "_insane_unlocked", False))
             self.motion_intensity_chips.set_current(intensity)
             self.motion_intensity_chips.setEnabled(not global_off)
-        if hasattr(self, "motion_effect_picker"):
-            self.motion_effect_picker.set_current(normalize_glyph_effect(
-                self.settings.get("chat_output_glyph_effect")))
-            self.motion_effect_picker.setEnabled(animate and not global_off)
-        if hasattr(self, "highlight_picker"):
-            self.highlight_picker.set_current(normalize_highlight(
-                self.settings.get("chat_output_highlight", DEFAULT_HIGHLIGHT)))
-            self.highlight_picker.setEnabled(animate and not global_off)
-        if hasattr(self, "highlight_color_picker"):
-            self.highlight_color_picker.set_current(normalize_motion_color(
-                self.settings.get("chat_output_highlight_color")))
-            self.highlight_color_picker.setEnabled(animate and not global_off)
-        if hasattr(self, "highlight_strength_slider"):
-            strength = int(self.settings.get("chat_output_highlight_strength", 100))
-            self.highlight_strength_slider.blockSignals(True)
-            self.highlight_strength_slider.setValue(strength)
-            self.highlight_strength_slider.blockSignals(False)
-            self.highlight_strength_label.setText(f"{strength}%")
-            self.highlight_strength_slider.setEnabled(animate and not global_off)
         if global_off:
             self._cancel_motion_preview()
-            self._cancel_highlight_preview()
         self._sync_composer_glow_controls()
-        self._refresh_studio()
-
-    def _preview_policy(self):
-        return resolve_motion(self.settings)
-
-    def _refresh_studio(self, *, replay=False):
-        studio = getattr(self, "motion_studio", None)
-        if studio is None:
-            return
-        studio.set_policy(self._preview_policy())
-        if replay:
-            studio.play()
 
     def _motion_flow_changed(self, value):
         value = str(value or DEFAULT_MOTION_ID)
         if value == MOTION_NONE_VALUE:
             self._cancel_motion_preview()
-            self._cancel_highlight_preview()
         self.settings_service.set(
             "chat_output_motion", value, save="immediate")
         self._sync_motion_controls()
@@ -370,33 +274,6 @@ class AnimationsSettingsPageMixin:
         card = getattr(self, "_preview_card", None)
         if card is not None:
             self._start_motion_preview(card, loop=True)
-        highlight = getattr(self, "_highlight_preview_card", None)
-        if highlight is not None:
-            self._start_highlight_preview(highlight, loop=True)
-
-    def _motion_effect_changed(self, value):
-        self.settings_service.set(
-            "chat_output_glyph_effect", normalize_glyph_effect(value),
-            save="immediate")
-        self._sync_motion_controls()
-        card = getattr(self, "_preview_card", None)
-        if card is not None:
-            self._start_motion_preview(card, loop=True)
-        highlight = getattr(self, "_highlight_preview_card", None)
-        if highlight is not None:
-            self._start_highlight_preview(highlight, loop=True)
-
-    def _highlight_color_changed(self, value):
-        self.settings_service.set(
-            "chat_output_highlight_color", normalize_motion_color(value),
-            save="immediate")
-        self._sync_motion_controls()
-
-    def _highlight_strength_changed(self, value):
-        self.settings_service.set(
-            "chat_output_highlight_strength", int(value),
-            save="debounced", delay_ms=150)
-        self.highlight_strength_label.setText(f"{int(value)}%")
 
     def _unlock_insane(self):
         self._insane_unlocked = True
@@ -443,16 +320,8 @@ class AnimationsSettingsPageMixin:
         return normalize_motion_color(
             self.settings.get("chat_output_highlight_color"))
 
-    def _preview_highlight_strength(self):
-        try:
-            value = float(self.settings.get("chat_output_highlight_strength", 100))
-        except (TypeError, ValueError):
-            value = 100.0
-        return max(0.0, min(1.0, value / 100.0))
-
     def _start_motion_preview(self, card, *, loop):
         self._cancel_motion_preview()
-        self._cancel_highlight_preview()
         if card.value == MOTION_NONE_VALUE:
             return
         spec = self._motion_spec_for(card.value)
@@ -475,63 +344,9 @@ class AnimationsSettingsPageMixin:
 
     def refresh_theme(self):
         """Recolor preview layers that cache their palette colors."""
-        for name in ("motion_picker", "highlight_picker"):
-            picker = getattr(self, name, None)
-            refresh = getattr(picker, "refresh_theme", None)
-            if callable(refresh):
-                refresh()
-        studio = getattr(self, "motion_studio", None)
-        apply_theme = getattr(studio, "apply_theme", None)
-        if callable(apply_theme):
-            apply_theme()
+        picker = getattr(self, "motion_picker", None)
+        refresh = getattr(picker, "refresh_theme", None)
+        if callable(refresh):
+            refresh()
         for card in getattr(self, "_composer_glow_cards", {}).values():
             card.update()
-
-    def _highlight_changed(self, value):
-        value = normalize_highlight(value)
-        self.settings_service.set(
-            "chat_output_highlight", value, save="immediate")
-        self._sync_motion_controls()
-        self._preview_highlight(value)
-
-    def _preview_highlight(self, highlight=None):
-        if not hasattr(self, "highlight_picker"):
-            return
-        if self._motion_is_globally_off() or self._chat_motion_flow() == "off":
-            return
-        if highlight is None:
-            highlight = self.highlight_picker.current()
-        card = self.highlight_picker.cards().get(
-            normalize_highlight(highlight))
-        if card is not None:
-            self._start_highlight_preview(card, loop=False)
-
-    def _preview_highlight_for(self, value):
-        card = self.highlight_picker.cards().get(normalize_highlight(value))
-        if card is not None:
-            self._start_highlight_preview(card, loop=True)
-
-    def _start_highlight_preview(self, card, *, loop):
-        self._cancel_highlight_preview()
-        self._cancel_motion_preview()
-        spec = self._motion_spec_for(self._chat_motion_flow())
-        resolved = resolve_motion(self.settings)
-        card.start_highlight(
-            card.value, loop=loop,
-            intensity=resolved.intensity * spec.intensity,
-            strength=self._preview_highlight_strength(),
-            extreme=self._preview_extreme(),
-            color=self._preview_highlight_color(),
-            glyph_effect=self._preview_glyph_effect(),
-            glyph_color=self._preview_glyph_color(),
-            motion_kind=spec.enter.kind,
-            enter_ms=spec.enter_ms * resolved.pace,
-            stagger_ms=spec.stagger_ms * resolved.pace,
-            bulk_span_ms=spec.bulk_span_ms)
-        self._highlight_preview_card = card
-
-    def _cancel_highlight_preview(self, *_args):
-        card = getattr(self, "_highlight_preview_card", None)
-        if card is not None:
-            card.stop_preview()
-            self._highlight_preview_card = None

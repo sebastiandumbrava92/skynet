@@ -13,15 +13,6 @@ from contextlib import contextmanager
 from PySide6.QtWidgets import QAbstractScrollArea, QLayout, QWidget
 
 
-def _is_alive(widget):
-    try:
-        # Touching a deleted C++ widget raises RuntimeError in PySide6.
-        widget.parentWidget()
-        return True
-    except RuntimeError:
-        return False
-
-
 def scroll_ancestor(widget):
     """Return the nearest scroll area for ``widget`` (or itself), if any."""
     if widget is None or not isinstance(widget, QWidget):

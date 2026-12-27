@@ -1245,21 +1245,6 @@ class SpeechController(QObject):
     def _commit_segment(self) -> None:
         self._text.commit_segment()
 
-    @staticmethod
-    def _qt_text_units(text: str) -> int:
-        return LiveDictatedRange.qt_text_units(text)
-
-    @staticmethod
-    def _common_prefix_length(old: str, new: str) -> int:
-        return LiveDictatedRange.common_prefix_length(old, new)
-
-    @staticmethod
-    def _common_suffix_length(old: str, new: str, prefix: int) -> int:
-        return LiveDictatedRange.common_suffix_length(old, new, prefix)
-
-    def _dictation_format(self):
-        return self._text.dictation_format()
-
     def _clear_live_formatting(self) -> None:
         self._text.clear_live_formatting()
 

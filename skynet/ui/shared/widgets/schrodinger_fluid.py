@@ -588,14 +588,3 @@ class SchrodingerFluid:
             field[y1[:, None], x0[None, :]] * (1.0 - tx)
             + field[y1[:, None], x1[None, :]] * tx)
         return (top * (1.0 - ty) + bottom * ty).astype(np.float32)
-
-    def fluid_snapshot(self):
-        """Return a copy of velocity/vorticity fields for testing."""
-        if not self.available:
-            return None
-        return {
-            "vel_x": self.vel_x.copy(),
-            "vel_y": self.vel_y.copy(),
-            "vorticity": self.vorticity.copy(),
-            "ink": self.ink.copy() if self.ink is not None else None,
-        }

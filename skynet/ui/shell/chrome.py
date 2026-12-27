@@ -135,14 +135,6 @@ class ShellChromeMixin:
             mark.error_activity()
         self._propagate_brain("error_brain_activity")
 
-    def set_brain_state(self, state):
-        """Compatibility bridge for terminal brain transitions."""
-        normalized = str(state or "idle").strip().lower()
-        if normalized == "done":
-            self.finish_brain_activity()
-        elif normalized == "error":
-            self.error_brain_activity()
-
     def _sync_follow_system_check(self, checked):
         check = getattr(self.host, "follow_system_check", None)
         if check is not None:

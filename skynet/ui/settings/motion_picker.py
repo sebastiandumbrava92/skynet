@@ -18,12 +18,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from skynet.settings import (
-    DEFAULT_HIGHLIGHT,
-    HIGHLIGHT_CHOICES,
-    HIGHLIGHT_DESCRIPTIONS,
-    normalize_highlight,
-)
 from skynet.ui.settings.motion_card_text import _MotionCardText
 from skynet.ui.shared.motion import DEFAULT_MOTION_ID, MOTION_SPECS
 from skynet.ui.shared.theme import color
@@ -226,107 +220,6 @@ class MotionPicker(QWidget):
         if value in ("", "theme", "default"):
             value = DEFAULT_MOTION_ID
         card = self._cards.get(value) or self._cards.get(DEFAULT_MOTION_ID)
-        if card is not None:
-            card.setChecked(True)
-
-    def cards(self):
-        """Expose cards for tests and signal wiring."""
-        return dict(self._cards)
-
-    def refresh_theme(self):
-        for card in self._cards.values():
-            card.refresh_theme()
-
-    def hideEvent(self, event):
-        self._preview_timer.stop()
-        active = self._preview_value
-        self._pending_preview = None
-        self._preview_value = None
-        if active is not None:
-            self.preview_cancelled.emit(active)
-        super().hideEvent(event)
-
-
-class HighlightPicker(QWidget):
-    """Gallery of highlight overlays that can accompany any text motion."""
-
-    selected = Signal(str)
-    preview_requested = Signal(str)
-    preview_cancelled = Signal(str)
-
-    HOVER_DELAY_MS = 180
-
-    def __init__(self, current=None, parent=None):
-        super().__init__(parent)
-        self._cards = {}
-        self._group = QButtonGroup(self)
-        self._group.setExclusive(True)
-        self._pending_preview = None
-        self._preview_value = None
-        self._preview_timer = QTimer(self)
-        self._preview_timer.setSingleShot(True)
-        self._preview_timer.timeout.connect(self._emit_preview)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(9)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(8)
-        for index, (title, value) in enumerate(HIGHLIGHT_CHOICES):
-            card = MotionOptionCard(
-                value, title, HIGHLIGHT_DESCRIPTIONS[value], parent=self)
-            self._group.addButton(card)
-            self._cards[value] = card
-            card.clicked.connect(
-                lambda checked=False, selected=value: self._select(selected))
-            card.preview_requested.connect(self._queue_preview)
-            card.preview_cancelled.connect(self._cancel_preview)
-            grid.addWidget(card, index // 3, index % 3)
-        for column in range(3):
-            grid.setColumnStretch(column, 1)
-        layout.addLayout(grid)
-        self.set_current(current)
-
-    def _select(self, value):
-        self.set_current(value)
-        self.selected.emit(value)
-        self._queue_preview(value, True)
-
-    def _queue_preview(self, value, immediate=False):
-        if not self.isEnabled():
-            return
-        self._pending_preview = value
-        self._preview_timer.stop()
-        self._preview_timer.start(0 if immediate else self.HOVER_DELAY_MS)
-
-    def _cancel_preview(self, value):
-        stopped = False
-        if self._pending_preview == value:
-            self._pending_preview = None
-            self._preview_timer.stop()
-            stopped = True
-        if self._preview_value == value:
-            self._preview_value = None
-            stopped = True
-        if stopped:
-            self.preview_cancelled.emit(value)
-
-    def _emit_preview(self):
-        value = self._pending_preview
-        self._pending_preview = None
-        if value is not None:
-            self._preview_value = value
-            self.preview_requested.emit(value)
-
-    def current(self):
-        for value, card in self._cards.items():
-            if card.isChecked():
-                return value
-        return DEFAULT_HIGHLIGHT
-
-    def set_current(self, value):
-        value = normalize_highlight(value)
-        card = self._cards.get(value)
         if card is not None:
             card.setChecked(True)
 

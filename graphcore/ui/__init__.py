@@ -1,4 +1,4 @@
-"""Frontend seams shared by Mesh and NetScope.
+"""Frontend seams retained from graphcore for Skynet's Inspect graph.
 
 Qt-backed members are resolved lazily. Importing this package — or the Qt-free
 ``presenter`` seam — must not pull in PySide6, so model-only and headless
@@ -19,11 +19,7 @@ __all__ = [
     "DefaultPresenter",
     "EdgeItem",
     "GraphCanvas",
-    "GraphStyle",
     "NodeItem",
-    "QueryPanel",
-    "ThemeManager",
-    "ThemeSpec",
     "clear_font_caches",
 ]
 
@@ -36,11 +32,7 @@ _LAZY_MEMBERS: dict[str, str] = {
     "DefaultPresenter": "presenter",
     "EdgeItem": "canvas",
     "GraphCanvas": "canvas",
-    "GraphStyle": "theme",
     "NodeItem": "canvas",
-    "QueryPanel": "query",
-    "ThemeManager": "theme",
-    "ThemeSpec": "theme",
     "clear_font_caches": "canvas",
 }
 

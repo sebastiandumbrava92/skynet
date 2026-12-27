@@ -182,9 +182,6 @@ class ChatMessagesMixin:
         except RuntimeError:
             pass
 
-    def _reveal_trace_row(self, widget):
-        return self._reveal_transcript_widget(widget)
-
     def _remember_event_expansion(self, chat_id, key, expanded, scope=None):
         if not chat_id:
             return

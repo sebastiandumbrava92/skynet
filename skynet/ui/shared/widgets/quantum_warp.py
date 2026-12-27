@@ -959,10 +959,6 @@ class QuantumHoverWarp:
             hr = min(1.0, ar + (1.0 - ar) * 0.65)
         return np.array((hb, hg, hr), dtype=np.float32)
 
-    def _stage2_pre_vapor(self):
-        """Return 0.0: the brain stays crisp through Stage 2 and Stage 3."""
-        return 0.0
-
     def _stage4_crystallize(self):
         """Return 0..1 accretion-disk formation factor from Stage 3 morph."""
         return _smoothstep(0.08, 0.92, self.morph_progress)
@@ -972,35 +968,6 @@ class QuantumHoverWarp:
         span = max(1e-6, _FINALE_LEVEL_FULL - _FINALE_LEVEL_START)
         u = max(0.0, min(1.0, (self.qgdl_level - _FINALE_LEVEL_START) / span))
         return u * u * (3.0 - 2.0 * u)
-
-    def _emit_qgdl_sparks(self, count, *, bias_angle=None):
-        """Queue sparse deterministic quantum sparks along the final ring."""
-        if np is None:
-            return
-        for _ in range(max(0, int(count))):
-            serial = self._qgdl_spark_serial
-            self._qgdl_spark_serial += 1
-            if bias_angle is not None:
-                spread = 0.55 * math.sin(serial * 2.399963 + self._sim_time)
-                angle = (float(bias_angle) + spread) % math.tau
-            else:
-                angle = (
-                    serial * 2.399963 + 0.35 * math.sin(
-                        self._sim_time * 0.7 + serial * 0.3)
-                ) % math.tau
-            radial = 0.32 + 0.14 * (
-                0.5 + 0.5 * math.sin(
-                    serial * 1.71 + self.qgdl_tier * 0.8))
-            seed = abs(
-                math.sin(serial * 12.9898 + self.qgdl_tier * 4.1) * 43758.5453
-            ) % 1.0
-            self._qgdl_sparks.append((
-                float(angle), float(radial), float(self._sim_time),
-                float(seed)))
-        if len(self._qgdl_sparks) > _QGDL_SPARK_MAX:
-            del self._qgdl_sparks[:-_QGDL_SPARK_MAX]
-        self._qgdl_spark_timer = 0.34 + 0.18 * (
-            0.5 + 0.5 * math.sin(self._sim_time * 0.83))
 
     @property
     def qgdl_level(self):

@@ -161,9 +161,6 @@ class SettingsFeature(
             if not self._settings_tab_built.get(title, False):
                 return
             title = self.settings_tabs.tabText(index)
-        studio = getattr(self, "motion_studio", None)
-        if studio is not None and title != "Animations":
-            studio.stop()
         if title != "Speech":
             self.cancel_speech_microphone_test()
         if title == 'Diagnostics':

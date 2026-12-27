@@ -2304,15 +2304,6 @@ class BrainMarkSurface(QWidget):
             _mix_color(accent, target, core_amount),
         )
 
-    def _signal_ink(self, base, core):
-        core = QColor(core)
-        if is_dark_theme():
-            return core
-        target = QColor(self._contrast_target(QColor(base)))
-        if _luminance(target) < _luminance(core):
-            return target
-        return core
-
     def _paint_size(self):
         return float(self._mark_size)
 

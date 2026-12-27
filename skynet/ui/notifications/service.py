@@ -17,9 +17,6 @@ from skynet.ui.notifications.tray_backend import TrayBackend
 
 class _NullBackend:
     name = "null"
-    supports_actions = False
-    supports_replace = False
-    supports_close = False
 
     def available(self) -> bool:
         return True

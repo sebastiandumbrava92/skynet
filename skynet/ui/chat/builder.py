@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
-    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -35,7 +34,6 @@ from skynet.ui.shared.theme import color as theme_color
 from skynet.ui.shared.theme import (
     icon,
     icon_button,
-    is_dark_theme,
     presentation_style_spec,
 )
 from skynet.ui.shared.widgets.components import ActivityIndicator, SubmitButton, label, scrollable
@@ -730,15 +728,6 @@ class ChatPageBuilderMixin:
         for widget in (context_row, selection_frame, getattr(self, "composer_shell", None)):
             if widget is not None:
                 widget.updateGeometry()
-
-    def _make_composer_shadow(self, compose):
-        compose.setMaximumWidth(presentation_style_spec().composer.max_width)
-        self.composer_shadow = QGraphicsDropShadowEffect(compose)
-        self.composer_shadow.setBlurRadius(18)
-        self.composer_shadow.setOffset(0, 4)
-        self.composer_shadow.setColor(
-            QColor(0, 0, 0, 32 if is_dark_theme() else 18))
-        compose.setGraphicsEffect(self.composer_shadow)
 
     def _make_conversation_controls(self, layout):
         self._visible_message_counts = {}

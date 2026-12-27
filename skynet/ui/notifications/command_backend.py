@@ -39,9 +39,6 @@ class CommandBackend(QObject):
     superseded = Signal(str)
 
     name = "command"
-    supports_actions = True
-    supports_replace = True
-    supports_close = True
 
     def __init__(self, parent=None, program: str | None = None):
         super().__init__(parent)
@@ -83,7 +80,7 @@ class CommandBackend(QObject):
         if not self.available():
             raise RuntimeError("notify-send or the session bus is unavailable")
 
-        replace_key = plan.replace_key if self.supports_replace else ""
+        replace_key = plan.replace_key
         previous = self._replace_handles.get(replace_key) if replace_key else None
         if previous:
             entry = self._processes.get(previous)

@@ -103,10 +103,6 @@ class ChatSession:
         return self._registry.command(
             "resolve_inline_approval", request_id, call_id, bool(allowed))
 
-    def always_allow(self, request_id, call_id):
-        return self._registry.command(
-            "always_allow_inline", request_id, call_id)
-
     def set_model(self, connection_id, model):
         return self._registry.command(
             "set_chat_model", self.chat_id, connection_id, model)
@@ -121,13 +117,6 @@ class ChatSession:
             return False
         return self._registry.command(
             "retry_response", self.chat_id, message_index)
-
-    def publish_message_added(self, message, index=None):
-        return self.publish("message_added", {
-            "message": message, "index": index})
-
-    def publish_metadata(self, **changes):
-        return self.publish("chat_metadata_changed", changes)
 
 
 class ChatSessionRegistry:
@@ -232,9 +221,6 @@ class ChatSessionRegistry:
                     seen.append(view)
         return tuple(seen)
 
-    def view_count(self, chat_id: str) -> int:
-        return len(self._views.get(str(chat_id), ()))
-
     def bound_chat_ids(self) -> set[str]:
         return set(self._views)
 
@@ -251,21 +237,6 @@ class ChatSessionRegistry:
                         handler(event)
             except Exception:  # noqa: BLE001,S110 - one view must not break others
                 pass
-
-    def notify_views(self, chat_id: str, method: str, *args, **kwargs) -> int:
-        """Invoke an optional per-view hook; returns the touched view count."""
-        touched = 0
-        for view in tuple(self._views.get(str(chat_id), ())):
-            handler = getattr(view, method, None)
-            if not callable(handler):
-                continue
-            try:
-                result = handler(*args, **kwargs)
-            except Exception:  # noqa: BLE001,S112 - best-effort fan-out
-                continue
-            if result is not False:
-                touched += 1
-        return touched
 
     def remove_chat(self, chat_id: str) -> None:
         chat_id = str(chat_id)

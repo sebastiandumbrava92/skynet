@@ -1,21 +1,8 @@
-"""graphcore — the shared spine of Mesh and NetScope.
+"""Trimmed vendored copy of graphcore used by Skynet's Inspect graph.
 
-The package is deliberately layered so the domain-free parts can be adopted
-without touching either application's on-disk format:
-
-``graphcore.model``
-    Generic nodes, edges, registries, indexes, and aggregates.
-``graphcore.model.analysis``
-    Algorithms that run over any object exposing ``nodes``/``edges`` (or the
-    legacy ``assets``/``links`` and ``people``/``relationships`` pairs).
-``graphcore.model.layout``
-    Layout primitives: force-directed, grid, and shelf packing.
-``graphcore.model.store`` / ``history``
-    The local-first JSON workspace and snapshot undo, parameterized by profile.
-``graphcore.sources``
-    The ``GraphSource`` seam for future embedded engines and query panels.
-``graphcore.ui.presenter``
-    The ``CardPresenter`` seam between a graph and a Qt canvas.
+Only the generic graph model, read-only view protocols, and the Qt
+canvas/presenter seams are included. Skynet-specific graph building, layout,
+and theming live under ``skynet.graph`` and ``skynet.ui.inspector``.
 """
 
 from .model.graph import (

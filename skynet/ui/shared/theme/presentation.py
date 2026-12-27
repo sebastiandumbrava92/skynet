@@ -178,9 +178,6 @@ PRESENTATION_STYLES: tuple[PresentationStyle, ...] = (
     CAPSULE,
 )
 
-PRESENTATION_STYLE_IDS: frozenset[str] = frozenset(
-    style.id for style in PRESENTATION_STYLES)
-
 _STYLE_BY_ID = {style.id: style for style in PRESENTATION_STYLES}
 
 
