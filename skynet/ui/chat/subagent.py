@@ -265,7 +265,13 @@ class SubagentPanel(QFrame):
         self.scroll.setWidget(self.body)
         self.scroll.verticalScrollBar().setObjectName('sideRailScrollBar')
         self.scroll.verticalScrollBar().valueChanged.connect(self._scroll_changed)
+        self.scroll.verticalScrollBar().rangeChanged.connect(self._scroll_range_changed)
         self._follow = True
+        self._auto_scrolling = False
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.setSingleShot(True)
+        self._scroll_timer.setInterval(0)
+        self._scroll_timer.timeout.connect(self._scroll_to_bottom)
         layout.addWidget(self.scroll, 1)
         footer = QHBoxLayout()
         footer.setSpacing(6)
@@ -283,8 +289,20 @@ class SubagentPanel(QFrame):
         layout.addLayout(footer)
 
     def _scroll_changed(self, value):
+        if self._auto_scrolling:
+            return
         bar = self.scroll.verticalScrollBar()
-        self._follow = value >= bar.maximum() - 4
+        at_bottom = value >= bar.maximum() - 4
+        self._follow = at_bottom
+        if not at_bottom:
+            # A streamed update may already have queued a follow scroll. Drop it
+            # so it cannot snap the reader back down after they scrolled up.
+            self._scroll_timer.stop()
+
+    def _scroll_range_changed(self, _minimum, _maximum):
+        if not self._follow or self._auto_scrolling:
+            return
+        self._schedule_scroll_to_bottom()
 
     def set_settings(self, settings):
         self._settings = settings if isinstance(settings, dict) else {}
@@ -296,6 +314,7 @@ class SubagentPanel(QFrame):
         if str(state.get('id') or '') != str(previous_id or ''):
             # Opening a different child starts at the live end of its transcript
             # even if the previous child was left scrolled up.
+            self._scroll_timer.stop()
             self._follow = True
         self._state = dict(state)
         steps = _trace_steps(self._state, self._settings)
@@ -315,16 +334,26 @@ class SubagentPanel(QFrame):
             'Transcript truncated.' if self._state.get('truncated') else '')
         self.refresh_elapsed()
         if self._follow:
-            QTimer.singleShot(0, self, self._scroll_to_bottom)
+            self._schedule_scroll_to_bottom()
 
     def refresh_elapsed(self):
         # Keep an open reasoning row ticking once per second. The trace only
         # refreshes its newest thinking row, so finished rows stay frozen.
         self.trace.refresh_live(_trace_steps(self._state, self._settings))
 
+    def _schedule_scroll_to_bottom(self):
+        if self._follow and not self._scroll_timer.isActive():
+            self._scroll_timer.start()
+
     def _scroll_to_bottom(self):
+        if not self._follow:
+            return
         bar = self.scroll.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        self._auto_scrolling = True
+        try:
+            bar.setValue(bar.maximum())
+        finally:
+            self._auto_scrolling = False
 
 
 class SubagentToast(QFrame):

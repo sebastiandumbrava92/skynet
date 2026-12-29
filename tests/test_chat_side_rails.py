@@ -354,6 +354,63 @@ def test_dismissed_subagent_reappears_when_it_becomes_active(qtbot):
     assert "sub-1" in overlay._states
 
 
+def _streaming_thinking_state(text, session_id="sub-1"):
+    return {
+        "id": session_id,
+        "status": "running",
+        "steps": [{
+            "kind": "thinking",
+            "text": text,
+            "started": 0.0,
+            "finished": None,
+        }],
+    }
+
+
+def test_subagent_panel_scroll_up_wins_over_queued_stream_follow(qtbot):
+    panel = SubagentPanel(settings={"chat_hide_thinking": False})
+    panel.resize(400, 300)
+    qtbot.addWidget(panel)
+    panel.show()
+
+    text = "\n".join(f"Reasoning line {index}" for index in range(80))
+    panel.set_state(_streaming_thinking_state(text))
+    bar = panel.scroll.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 4)
+    qtbot.waitUntil(lambda: bar.value() == bar.maximum())
+    assert panel._follow
+
+    # Streaming queues a follow scroll for the next event-loop turn. A reader
+    # scrolling up before that turn must keep their position and stop following.
+    panel.set_state(_streaming_thinking_state(text + "\nmore reasoning"))
+    bar.setValue(0)
+    qtbot.wait(20)
+
+    assert not panel._follow
+    assert bar.value() == 0
+
+
+def test_subagent_panel_stays_unfollowed_while_thinking_streams(qtbot):
+    panel = SubagentPanel(settings={"chat_hide_thinking": False})
+    panel.resize(400, 300)
+    qtbot.addWidget(panel)
+    panel.show()
+
+    text = "\n".join(f"Reasoning line {index}" for index in range(80))
+    panel.set_state(_streaming_thinking_state(text))
+    bar = panel.scroll.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 4)
+    qtbot.waitUntil(lambda: bar.value() == bar.maximum())
+
+    bar.setValue(10)
+    assert not panel._follow
+    for index in range(3):
+        panel.set_state(_streaming_thinking_state(
+            text + f"\nstreamed chunk {index}"))
+        qtbot.wait(20)
+        assert bar.value() == 10
+
+
 def test_subagent_panel_follows_new_child_transcript(qtbot):
     panel = SubagentPanel()
     qtbot.addWidget(panel)
