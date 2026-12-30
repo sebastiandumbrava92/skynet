@@ -154,6 +154,17 @@ class HostConversationMenu:
         return build(chat_id, source) if callable(build) else None
 
 
+class HostSessionChats:
+    """Chats opened or messaged during this session, as shown on Dashboard."""
+
+    def __init__(self, host):
+        self._host = host
+
+    def ids(self):
+        ids = getattr(self._host, "session_chat_ids", None)
+        return set(ids) if ids is not None else set()
+
+
 class HostRecentsPanels:
     def __init__(self, host):
         self._host = host
@@ -162,6 +173,7 @@ class HostRecentsPanels:
         shell = getattr(self._host, "shell_feature", self._host)
         return [
             getattr(shell, "sidebar_recent_panel", None),
+            getattr(shell, "sidebar_chat_dock", None),
             getattr(shell, "rail_recent_panel", None),
         ]
 

@@ -10,6 +10,7 @@ from skynet.ui.ports.host_adapters import (
     HostPageState,
     HostPersistence,
     HostRecentsPanels,
+    HostSessionChats,
     HostStatusSink,
     HostToastSink,
 )
@@ -78,6 +79,7 @@ class RecentsFeature:
         agent_status=None,
         conversation_menu=None,
         panels=None,
+        session=None,
         parent=None,
     ):
         self.chats = pick(chats, host, "chats", [])
@@ -91,6 +93,7 @@ class RecentsFeature:
         self.agent_status = agent_status or HostAgentStatus(host)
         self.conversation_menu = conversation_menu or HostConversationMenu(host)
         self.panels = panels or HostRecentsPanels(host)
+        self.session = session or HostSessionChats(host)
         self.parent = parent or host
 
     def _build_entries(self):
@@ -98,6 +101,7 @@ class RecentsFeature:
             chat['id'] for chat in self.chats
             if not chat.get('archived')
         }
+        session_ids = self.session.ids()
         ordered = self.recents.visible_ids(existing)
         chats = {chat['id']: chat for chat in self.chats}
         entries = []
@@ -145,6 +149,7 @@ class RecentsFeature:
                 'favorite': bool(chat.get('favorite')),
                 'pinned': self.recents.is_pinned(chat_id),
                 'active': chat_id == self.page_state.active_chat_id(),
+                'interacted': chat_id in session_ids,
                 'mirror': mirrored,
                 'tooltip': tooltip or title,
                 'accessible': accessible or title,

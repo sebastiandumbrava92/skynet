@@ -38,6 +38,7 @@ from skynet.ui.ports.host_adapters import (
     HostPersistence,
     HostRecentsPanels,
     HostRuntimeActions,
+    HostSessionChats,
     HostStatusSink,
     HostToastSink,
 )
@@ -106,7 +107,8 @@ def init_core_features(window):
         persistence=persistence, toast=toast, status=status, parent=window,
         render=lambda: window.recents_feature.render_sidebar_recent(),
         page_state=HostPageState(window), agent_status=HostAgentStatus(window),
-        conversation_menu=HostConversationMenu(window), panels=HostRecentsPanels(window))
+        conversation_menu=HostConversationMenu(window), panels=HostRecentsPanels(window),
+        session=HostSessionChats(window))
 
 
 def init_chat_features(window):

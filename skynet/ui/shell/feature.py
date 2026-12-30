@@ -32,6 +32,7 @@ from skynet.ui.shared.theme import (
 )
 from skynet.ui.shared.widgets.activity import ActivityPopup, place_popup
 from skynet.ui.shared.widgets.brain_mark import BrainMark
+from skynet.ui.shared.widgets.chat_dock import ChatDock
 from skynet.ui.shared.widgets.components import (
     label,
     refresh_theme_icons,
@@ -199,6 +200,9 @@ class ShellFeature(ShellChromeMixin):
             panel.list.viewport().update()
         if hasattr(self, "sidebar_recents_rail"):
             self.sidebar_recents_rail.setIcon(icon("recents", theme_color("text_muted"), 17))
+        dock = getattr(self, "sidebar_chat_dock", None)
+        if dock is not None:
+            dock.refresh_theme()
         if hasattr(host.chat_page_feature, "inspect_button"):
             host.chat_page_feature.inspect_button.setIcon(icon("layers", theme_color("text"), 16))
         inspector = getattr(host.product_feature, "inspector", None)
@@ -419,7 +423,20 @@ class ShellFeature(ShellChromeMixin):
         self.recents_clear_button = self.sidebar_recent_panel.clear_button
         self.recent_header_widget = self.sidebar_recent_panel.header
         self.sidebar_recent_list = self.sidebar_recent_panel.list
-        side.addStretch(1)
+        # The expanded panel and the collapsed chat dock share the same
+        # stretch slot: only one of them is ever visible.
+        self._sidebar_expanded_space = QWidget()
+        self._sidebar_expanded_space.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        self._sidebar_expanded_space.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        side.addWidget(self._sidebar_expanded_space, 1)
+        self.sidebar_chat_dock = ChatDock()
+        self.sidebar_chat_dock.chat_selected.connect(self.actions.open_recent_chat)
+        self.sidebar_chat_dock.context_requested.connect(
+            self.actions.recent_context_menu)
+        self.sidebar_chat_dock.hide()
+        side.addWidget(self.sidebar_chat_dock, 1)
         side.addSpacing(12)
         self.sidebar_recents_rail = icon_button(
             "recents", "Recent chats", theme_color("text_muted"), 17)
@@ -427,6 +444,17 @@ class ShellFeature(ShellChromeMixin):
         self.sidebar_recents_rail.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sidebar_recents_rail.clicked.connect(self._show_recents_popup)
         self.sidebar_recents_rail.hide()
+        self.sidebar_recents_badge = QLabel(self.sidebar_recents_rail)
+        self.sidebar_recents_badge.setObjectName("railOverflowBadge")
+        self.sidebar_recents_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.sidebar_recents_badge.setFixedHeight(14)
+        self.sidebar_recents_badge.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.sidebar_recents_badge.hide()
+        self._recents_overflow = 0
+        self._sync_recents_rail_label()
+        self.sidebar_chat_dock.overflow_changed.connect(
+            self._set_recents_overflow)
         side.addWidget(self.sidebar_recents_rail)
         side.addSpacing(4)
         side.addWidget(self.sidebar_new_chat_button)
@@ -586,6 +614,40 @@ class ShellFeature(ShellChromeMixin):
     def _toggle_sidebar(self):
         self._set_sidebar_collapsed(not getattr(self, "_sidebar_collapsed", False))
 
+    def _sync_recents_rail_label(self):
+        button = getattr(self, "sidebar_recents_rail", None)
+        if button is None:
+            return
+        overflow = int(getattr(self, "_recents_overflow", 0) or 0)
+        label = (
+            f"Recent chats — {overflow} more in the full list"
+            if overflow > 0 else "Recent chats"
+        )
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+
+    def _position_recents_badge(self):
+        badge = getattr(self, "sidebar_recents_badge", None)
+        button = getattr(self, "sidebar_recents_rail", None)
+        if badge is None or button is None or not badge.isVisible():
+            return
+        badge.adjustSize()
+        badge.move(max(0, button.width() - badge.width() - 1), 1)
+
+    def _set_recents_overflow(self, count):
+        count = max(0, int(count or 0))
+        self._recents_overflow = count
+        badge = getattr(self, "sidebar_recents_badge", None)
+        if badge is not None:
+            if count > 0:
+                badge.setText(f"+{count}")
+                badge.show()
+                badge.raise_()
+                self._position_recents_badge()
+            else:
+                badge.hide()
+        self._sync_recents_rail_label()
+
     def _show_recents_popup(self):
         host = self.host
         popup = getattr(self, "_recents_popup", None)
@@ -638,6 +700,9 @@ class ShellFeature(ShellChromeMixin):
     def _set_sidebar_collapsed(self, collapsed, animate=True, save=True):
         host = self.host
         collapsed = bool(collapsed)
+        popup = getattr(self, "_recents_popup", None)
+        if collapsed and popup is not None and popup.isVisible():
+            popup.close()
         if not collapsed and not getattr(self, "_sidebar_collapsed", False):
             current = self.workspace_splitter.sizes()[0]
             if current > 64:
@@ -647,6 +712,11 @@ class ShellFeature(ShellChromeMixin):
         else:
             target = 64
         total = max(1, sum(self.workspace_splitter.sizes()))
+        motion = getattr(host, "motion", None)
+        reduced = not bool(getattr(
+            getattr(motion, "resolved", None), "interface_enabled", False))
+        will_animate = bool(
+            animate and not reduced and hasattr(host, "workspace_splitter"))
         self._sidebar_animation = None
         self._sidebar_collapsed = collapsed
         sidebar_action = getattr(self, "sidebar_action", None)
@@ -658,10 +728,16 @@ class ShellFeature(ShellChromeMixin):
         self.brand_copy_widget.setVisible(not collapsed)
         self.workspace_label.hide()
         self.sidebar_recent_panel.setVisible(not collapsed)
-        if hasattr(self, "sidebar_recents_rail"):
-            self.sidebar_recents_rail.setVisible(collapsed)
-            self.sidebar_recents_rail.setFixedSize(42 if collapsed else 33,
-                                                   42 if collapsed else 37)
+        if hasattr(self, "_sidebar_expanded_space"):
+            # An animated collapse keeps the spacer alive until the dock takes
+            # over at finish(); otherwise the rail would have no expanding item
+            # and its buttons would spread over the full sidebar height.
+            self._sidebar_expanded_space.setVisible(not collapsed or will_animate)
+        if hasattr(self, "sidebar_chat_dock"):
+            # During a width animation the rail content stays hidden until the
+            # sidebar reaches rail width, so the tile stack never floats in the
+            # middle of a wide, half-collapsed sidebar.
+            self.sidebar_chat_dock.set_collapsed(collapsed and not will_animate)
         # Keep the rail buttons square and centred in the 64px collapsed rail.
         # Leaving the expanded 18px margins in place squeezes them to 28px wide.
         spec = presentation_style_spec()
@@ -692,6 +768,14 @@ class ShellFeature(ShellChromeMixin):
         rail_height = (
             max(1, target - 2 * side_margin) if collapsed else 42
         )
+        if hasattr(self, "sidebar_recents_rail"):
+            self.sidebar_recents_rail.setVisible(collapsed)
+            if collapsed:
+                self.sidebar_recents_rail.setFixedSize(
+                    rail_height, rail_height)
+            else:
+                self.sidebar_recents_rail.setFixedSize(33, 37)
+            self._position_recents_badge()
         chat_icon_size = 17 if collapsed else 15
         self.sidebar_new_chat_button.setMinimumHeight(rail_height)
         self.sidebar_new_chat_button.setMaximumHeight(
@@ -724,16 +808,21 @@ class ShellFeature(ShellChromeMixin):
             self.sidebar.setMinimumWidth(64 if collapsed else 180)
             self.sidebar.setMaximumWidth(64 if collapsed else 400)
             self.workspace_splitter.setSizes([target, max(1, total - target)])
+            if hasattr(self, "sidebar_chat_dock"):
+                self.sidebar_chat_dock.set_collapsed(collapsed)
+            if hasattr(self, "_sidebar_expanded_space"):
+                self._sidebar_expanded_space.setVisible(not collapsed)
+            self._position_recents_badge()
+            if not collapsed:
+                QTimer.singleShot(
+                    0, self.sidebar_recent_panel.scroll_to_active)
             if save:
                 if not collapsed:
                     host.settings["sidebar_width"] = target
                 host.settings["sidebar_collapsed"] = collapsed
                 self.actions.save_data()
 
-        motion = getattr(host, "motion", None)
-        reduced = not bool(getattr(
-            getattr(motion, "resolved", None), "interface_enabled", False))
-        if animate and not reduced and hasattr(host, "workspace_splitter"):
+        if will_animate:
             start = self.workspace_splitter.sizes()[0]
 
             def apply(value):

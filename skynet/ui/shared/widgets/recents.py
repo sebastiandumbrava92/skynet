@@ -462,6 +462,19 @@ class RecentChatsPanel(QWidget):
     def entries(self):
         return list(self._entries)
 
+    def scroll_to_active(self):
+        """Keep the active conversation in view when the sidebar expands."""
+        active_id = next(
+            (entry['id'] for entry in self._entries if entry.get('active')), '')
+        if not active_id:
+            return
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == active_id:
+                self.list.scrollToItem(
+                    item, QListWidget.ScrollHint.EnsureVisible)
+                break
+
     def set_entries(self, entries, total):
         self._entries = list(entries)
         self._total = int(total)

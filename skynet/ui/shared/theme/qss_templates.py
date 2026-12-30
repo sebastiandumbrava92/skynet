@@ -258,6 +258,7 @@ QFrame#providerForm { background: transparent; border: none; border-radius: 0; }
 QFrame#historyEmpty { background: transparent; border: none; }
 QLabel#sessionCount { color: $text_muted; background: $surface; border: none; border-radius: 9px; padding: 3px 8px; font-size: 10px; }
 QLabel#recentsCount { color: $text_muted; background: $surface_raised; border: none; border-radius: 6px; padding: 0px 5px; font-size: 10px; font-weight: 600; }
+QLabel#railOverflowBadge { color: $text_muted; background: $surface_alt; border: 1px solid $border; border-radius: 7px; padding: 0px 3px; font-size: 8px; font-weight: 700; }
 QPushButton#sidebarLink { background: transparent; color: $text_faint; border: 1px solid transparent; border-radius: 5px; padding: 2px 4px; font-size: 10px; font-weight: 600; }
 QPushButton#sidebarLink:hover { color: $text; background: $surface_alt; }
 QFrame#sidebarStatus, QFrame#sidebarCard { background: $surface; border: 1px solid $border; border-radius: 9px; }
@@ -1237,6 +1238,7 @@ QToolTip {
     border-radius: 12px;
 }
 QLabel#badge, QLabel#sessionCount, QLabel#recentsCount,
+QLabel#railOverflowBadge,
 QLabel#sideRailCount, QLabel#activeConversationState,
 QLabel#activeConversationQueue, QLabel#dashboardStatus,
 QLabel#subagentStatusChip, QLabel#inspectorPin,
