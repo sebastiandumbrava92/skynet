@@ -121,7 +121,7 @@ class APIWorker(QRunnable):
 
     def __init__(self, profile, mode, request_id="", model="", messages=None, thinking=True, temperature=0.7,
                  project_root="", tools_enabled=False, tool_policy=None, request_timeout=None,
-                 proxy_url=""):
+                 proxy_url="", app_tools=None, app_origin=None):
         super().__init__()
         self.profile = dict(profile)
         configured = self.profile.get("model_settings", {}).get(model, {})
@@ -140,7 +140,32 @@ class APIWorker(QRunnable):
         self.request_timeout = request_timeout if request_timeout > 0 else None
         self.proxy_url = str(proxy_url or "")
         self.project_root = str(Path(project_root).expanduser().resolve()) if project_root else ""
-        self.tools_enabled = bool(tools_enabled and self.project_root)
+        self.signals = WorkerSignals()
+        self._stop_event = threading.Event()
+        self._response_lock = threading.Lock()
+        self._response = None
+        self._connection = None
+        self.tool_policy = dict(tool_policy or {})
+        self._approval_condition = threading.Condition()
+        self._approval_id = None
+        self._approval_answer = None
+        self.turn_messages = []
+        self.metrics = {}
+        self._usage_adapter = usage_adapter_for(self.profile)
+        self.model_catalog = {}
+        self._current_assistant = None
+        self.app_tools = None
+        factory = getattr(app_tools, "provider", None) if app_tools is not None else None
+        if callable(factory):
+            try:
+                self.app_tools = factory(dict(app_origin or {}), self._stop_event)
+            except Exception:
+                log.exception("Could not attach Skynet orchestration tools")
+        self.tool_runtime = ToolRuntime(
+            self.project_root, self._stop_event, self.tool_policy,
+            approve=self._approve_tool, report=self._report_tool,
+            external_tools=(self.app_tools,) if self.app_tools is not None else (),
+            include_project_tools=bool(self.project_root))
         info = self.profile.get("model_metadata", {}).get(model, {})
         capabilities = info.get("capabilities")
         thinking = info.get("thinking")
@@ -156,25 +181,12 @@ class APIWorker(QRunnable):
             self._supports_thinking = None
         else:
             self._supports_thinking = "thinking" in capabilities
+        self.tools_enabled = bool(tools_enabled and (self.project_root or self.app_tools is not None))
         if ((is_ollama_provider(self.profile) or is_opencode_provider(self.profile))
                 and capabilities is not None and "tools" not in capabilities):
             self.tools_enabled = False
-        self.signals = WorkerSignals()
-        self._stop_event = threading.Event()
-        self._response_lock = threading.Lock()
-        self._response = None
-        self._connection = None
-        self.tool_policy = dict(tool_policy or {})
-        self._approval_condition = threading.Condition()
-        self._approval_id = None
-        self._approval_answer = None
-        self.turn_messages = []
-        self.metrics = {}
-        self._usage_adapter = usage_adapter_for(self.profile)
-        self.model_catalog = {}
-        self._current_assistant = None
-        self.tool_runtime = ToolRuntime(self.project_root, self._stop_event, self.tool_policy,
-                                        approve=self._approve_tool, report=self._report_tool)
+        if self.tools_enabled and not self.tool_runtime.definitions():
+            self.tools_enabled = False
 
 
     def cancel(self):

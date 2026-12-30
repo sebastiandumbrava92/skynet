@@ -64,7 +64,8 @@ def _clip_patch(patch):
 
 
 class ToolRuntime:
-    def __init__(self, root, stop_event, policy=None, approve=None, report=None):
+    def __init__(self, root, stop_event, policy=None, approve=None, report=None,
+                 *, external_tools=(), include_project_tools=True):
         self.root = Path(root).expanduser().resolve() if root else None
         self.stop = stop_event
         self.policy = dict(policy or {})
@@ -73,26 +74,48 @@ class ToolRuntime:
         self._process_lock = threading.Lock()
         self._process = None
         self._denied_actions = set()
+        self.include_project_tools = bool(include_project_tools)
+        self._external = {}
+        for provider in tuple(external_tools or ()):
+            if provider is None:
+                continue
+            for definition in provider.definitions():
+                function = definition.get('function') if isinstance(definition, dict) else None
+                name = function.get('name') if isinstance(function, dict) else None
+                if isinstance(name, str) and name:
+                    self._external[name] = (provider, definition)
+
+    def _provider_for(self, name):
+        entry = self._external.get(name)
+        return entry[0] if entry is not None else None
 
     def definitions(self):
         definitions = []
         scoped = bool(self.policy.get('scoped_edits', True))
-        for tool in TOOL_SCHEMAS:
-            name = tool['function']['name']
-            if not self.allowed(name):
-                continue
-            if not scoped and name in ('write_file', 'edit_file'):
-                tool = copy.deepcopy(tool)
-                function = tool['function']
-                function['description'] += (' File paths may be absolute or outside the project root'
-                                            ' because edit scoping is disabled.')
-                function['parameters']['properties']['path']['description'] = (
-                    'Project-relative or absolute file path')
-            definitions.append(tool)
+        if self.include_project_tools:
+            for tool in TOOL_SCHEMAS:
+                name = tool['function']['name']
+                if not self.allowed(name):
+                    continue
+                if not scoped and name in ('write_file', 'edit_file'):
+                    tool = copy.deepcopy(tool)
+                    function = tool['function']
+                    function['description'] += (' File paths may be absolute or outside the project root'
+                                                ' because edit scoping is disabled.')
+                    function['parameters']['properties']['path']['description'] = (
+                        'Project-relative or absolute file path')
+                definitions.append(tool)
+        for name, (_provider, definition) in self._external.items():
+            if self.allowed(name):
+                definitions.append(copy.deepcopy(definition))
         return definitions
 
     def allowed(self, name):
         if name in self.policy.get('disabled_tools', []):
+            return False
+        if name in self._external:
+            return True
+        if not self.include_project_tools:
             return False
         if name in ('write_file', 'edit_file'):
             return bool(self.policy.get('file_changes', True))
@@ -103,8 +126,41 @@ class ToolRuntime:
     def scoped_edits(self):
         return bool(self.policy.get('scoped_edits', True))
 
+    def _validate_value(self, key, value, field):
+        kind = field.get('type')
+        if kind == 'array':
+            if not isinstance(value, list):
+                raise ValueError(f'{key} must be an array.')
+            if len(value) < field.get('minItems', 0):
+                raise ValueError(f'{key} must have at least {field["minItems"]} items.')
+            if 'maxItems' in field and len(value) > field['maxItems']:
+                raise ValueError(f'{key} must have at most {field["maxItems"]} items.')
+            item_field = field.get('items') if isinstance(field.get('items'), dict) else {}
+            if item_field:
+                for index, item in enumerate(value):
+                    self._validate_value(f'{key}[{index}]', item, item_field)
+            return
+        valid = (kind == 'string' and isinstance(value, str) or kind == 'boolean' and isinstance(value, bool)
+                 or kind == 'integer' and isinstance(value, int) and not isinstance(value, bool))
+        if not valid:
+            raise ValueError(f'{key} must be a {kind}.')
+        if 'enum' in field and value not in field['enum']:
+            raise ValueError(f'{key} must be one of: ' + ', '.join(field['enum']))
+        if isinstance(value, str) and len(value) > field.get('maxLength', MAX_FILE_BYTES):
+            raise ValueError(f'{key} is too long.')
+        if kind == 'integer':
+            minimum = field.get('minimum')
+            maximum = field.get('maximum')
+            if minimum is not None and value < minimum or maximum is not None and value > maximum:
+                raise ValueError(f'{key} must be between {minimum} and {maximum}.')
+
     def validate(self, name, arguments):
-        spec = next((t['function']['parameters'] for t in TOOL_SCHEMAS if t['function']['name'] == name), None)
+        if name in self._external:
+            spec = self._external[name][1]['function']['parameters']
+        elif self.include_project_tools:
+            spec = next((t['function']['parameters'] for t in TOOL_SCHEMAS if t['function']['name'] == name), None)
+        else:
+            spec = None
         if spec is None or not self.allowed(name):
             raise ValueError(f'Unknown or disabled tool: {name}')
         if not isinstance(arguments, dict):
@@ -114,18 +170,7 @@ class ToolRuntime:
         if any(key not in arguments for key in spec['required']):
             raise ValueError('Required arguments: ' + ', '.join(spec['required']))
         for key, value in arguments.items():
-            field = spec['properties'][key]
-            kind = field['type']
-            valid = (kind == 'string' and isinstance(value, str) or kind == 'boolean' and isinstance(value, bool)
-                     or kind == 'integer' and isinstance(value, int) and not isinstance(value, bool))
-            if not valid:
-                raise ValueError(f'{key} must be a {kind}.')
-            if 'enum' in field and value not in field['enum']:
-                raise ValueError(f'{key} must be one of: ' + ', '.join(field['enum']))
-            if isinstance(value, str) and len(value) > field.get('maxLength', MAX_FILE_BYTES):
-                raise ValueError(f'{key} is too long.')
-            if kind == 'integer' and not field['minimum'] <= value <= field['maximum']:
-                raise ValueError(f'{key} must be between {field["minimum"]} and {field["maximum"]}.')
+            self._validate_value(key, value, spec['properties'][key])
 
     def path(self, relative):
         if self.root is None or not self.root.is_dir():
@@ -338,6 +383,9 @@ class ToolRuntime:
             mode, matches, context, context_lines, truncated, executable)
 
     def _run_tool(self, name, arguments, event):
+        provider = self._provider_for(name)
+        if provider is not None:
+            return provider.execute(name, arguments, call_id=str(event.get('id') or ''))
         if name == 'list_files':
             base = self.scope(arguments.get('path', '.'), directory=True)
             offset, limit = arguments.get('offset', 0), arguments.get('limit', 500)
@@ -425,6 +473,21 @@ class ToolRuntime:
         return self.run_command(arguments, progress=progress)
 
     def _update_event_metadata(self, name, arguments, result, event):
+        if name in self._external and isinstance(result, dict):
+            metadata = {}
+            for key in ('chat_id', 'title', 'state', 'outcome', 'needs',
+                        'opened', 'stopped', 'timed_out'):
+                value = result.get(key)
+                if isinstance(value, (str, bool, int, float)) and value not in ('', None):
+                    metadata[key] = value
+            rows = result.get('results')
+            if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict):
+                chat_id = rows[0].get('chat_id')
+                if isinstance(chat_id, str) and chat_id:
+                    metadata.setdefault('chat_id', chat_id)
+            if metadata:
+                event.setdefault('metadata', {}).update(metadata)
+            return
         if name == 'list_files' and isinstance(result, dict):
             event['metadata'] = {
                 'pattern': arguments.get('pattern') or '**/*',
@@ -488,6 +551,16 @@ class ToolRuntime:
                         break
                     result[key] = result[key][:len(result[key]) // 2]
                     output = json.dumps(result, ensure_ascii=False)
+                while len(output.encode('utf-8')) > MAX_OUTPUT_BYTES:
+                    lists = [key for key in result
+                             if isinstance(result.get(key), list) and result[key]]
+                    if not lists:
+                        break
+                    key = max(lists, key=lambda item: len(result[item]))
+                    result[key] = result[key][:max(1, len(result[key]) // 2)]
+                    output = json.dumps(result, ensure_ascii=False)
+                if len(output.encode('utf-8')) > MAX_OUTPUT_BYTES:
+                    output = output.encode('utf-8')[:MAX_OUTPUT_BYTES].decode('utf-8', 'ignore')
             metadata = event.setdefault('metadata', {})
             metadata['truncated'] = True
             if name == 'run_command' and isinstance(result, dict) and isinstance(result.get('output'), str):

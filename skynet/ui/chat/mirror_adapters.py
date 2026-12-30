@@ -116,6 +116,15 @@ class MirrorConversationSearchSurface(HostConversationSearchSurface):
 
 
 class MirrorMessageViewSurface(HostMessageViewSurface):
+    def open_chat(self, chat_id):
+        window = getattr(self._host, "_window", None)
+        opener = getattr(getattr(window, "chat_page_feature", None),
+                         "open_recent_chat", None)
+        if callable(opener):
+            opener(chat_id)
+            return True
+        return False
+
     def refresh_response_activity(self, request):
         runtime = self._host.chat_runtime_feature
         request_id = getattr(request, "request_id", None)

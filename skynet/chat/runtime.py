@@ -75,6 +75,7 @@ class ChatRuntimeFeature(
         self.parent = parent or host
         self.host = host
         self.actions = actions
+        self.orchestration_bridge = None
         self.settings = pick(settings, host, "settings", {})
         self.connections = pick(connections, host, "connections", [])
         self.chats = pick(chats, host, "chats", [])
@@ -209,12 +210,12 @@ class ChatRuntimeFeature(
 
     def send_prompt_for_chat(self, chat_id, text, attachments=None,
                              send_options=None, *, delivery="steer",
-                             source_view=None):
+                             source_view=None, origin=None):
         """Submit a prompt on behalf of one view using an explicit payload."""
         return self._send_message_for_chat(
             chat_id, text, attachments=attachments,
             send_options=send_options, delivery=delivery,
-            source_view=source_view)
+            source_view=source_view, origin=origin)
 
     def stop_chat(self, chat_id):
         """Stop the running turn for one conversation, independent of main."""

@@ -626,10 +626,15 @@ class ResponseView(QWidget):
                     and delta[0] not in '`~'):
                 kind, language, value, closed = self._parsed_parts[-1]
                 if kind == 'code' and not closed:
-                    parts = [
-                        *self._parsed_parts[:-1],
-                        ('code', language, value + delta, False),
-                    ]
+                    # Only extend the code body once the opening fence line is
+                    # complete. A chunk can end mid-header (for example
+                    # "```py" followed by "thon\\n..."), where deltas still
+                    # belong to the language/info string, not the code body.
+                    if value or previous.endswith('\n'):
+                        parts = [
+                            *self._parsed_parts[:-1],
+                            ('code', language, value + delta, False),
+                        ]
                 elif kind == 'markdown':
                     parts = [
                         *self._parsed_parts[:-1],

@@ -68,6 +68,7 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
         self._init_runtime()
         self._init_generation()
         self._init_ui()
+        self._init_orchestration()
         from skynet.ui.shared.theme import presentation_style
         self.shell_feature.apply_presentation_layout(presentation_style())
         shadow = getattr(self.chat_page_feature, "composer_shadow", None)
@@ -230,6 +231,98 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
         self._stream_render_timer = QTimer(self)
         self._stream_render_timer.setInterval(40)
         self._stream_render_timer.timeout.connect(self.chat_runtime_feature.flush_stream_updates)
+
+    def _close_orchestration_bridge(self):
+        bridge = getattr(self, 'orchestration_bridge', None)
+        if bridge is not None:
+            bridge.close()
+
+    def _init_orchestration(self):
+        from skynet.chat.orchestration import Stage
+        from skynet.chat.orchestration_bridge import OrchestrationBridge
+
+        self.stage = Stage(
+            chats=self.chats,
+            conversations=self.conversations,
+            requests=self.requests,
+            queue=self.queue,
+            submit_prompt=self._stage_submit_prompt,
+            stop_chat=self._stage_stop_chat,
+            open_chat=self._stage_open_chat,
+            defaults=self._stage_defaults,
+            on_chat_created=self._stage_chat_created,
+            save=lambda: self.product_feature.save(),
+            policy=lambda: self.settings.get("agent_tool_policy", {}),
+            connections=self.connections,
+        )
+        self.orchestration_bridge = OrchestrationBridge(self.stage, self)
+        self.chat_runtime_feature.orchestration_bridge = self.orchestration_bridge
+
+    def _stage_submit_prompt(self, chat_id, text, files, origin, delivery):
+        return self.chat_runtime_feature.send_prompt_for_chat(
+            chat_id, text, attachments=files, origin=origin,
+            delivery=delivery)
+
+    def _stage_stop_chat(self, chat_id):
+        return self.chat_runtime_feature.stop_chat(chat_id)
+
+    def _stage_open_chat(self, chat_id):
+        return self.chat_page_feature.open_recent_chat(chat_id)
+
+    def _stage_chat_created(self, chat):
+        chat_id = chat.get("id") if isinstance(chat, dict) else None
+        if not chat_id:
+            return
+        self.session_chat_ids.add(chat_id)
+        self.recents.mark_active(chat_id)
+        self.product_feature.render_chat_list()
+        self.product_feature.render_dashboard_chats()
+
+    def _stage_defaults(self, origin):
+        parent_id = origin.get("chat_id") if isinstance(origin, dict) else None
+        parent = next(
+            (chat for chat in self.chats
+             if isinstance(chat, dict) and chat.get("id") == parent_id),
+            None)
+        if parent is not None:
+            connection_id = str(parent.get("connection_id") or "")
+            model = str(parent.get("model") or "")
+            profile = next(
+                (item for item in self.connections
+                 if isinstance(item, dict)
+                 and item.get("id") == connection_id), None)
+            if connection_id and profile is not None and not model:
+                model = str(profile.get("selected_model")
+                            or profile.get("default_model") or "")
+            project_root = str(
+                parent.get("project_root")
+                or self.settings.get("default_project_root", "") or "")
+            if connection_id and profile is not None:
+                return {
+                    "connection_id": connection_id,
+                    "connection_name": str(profile.get("name") or parent.get(
+                        "connection_name") or ""),
+                    "model": model,
+                    "project_root": project_root,
+                }
+        profile = self.workspace_feature.selected_profile() or {}
+        connection_id = str(profile.get("id") or "")
+        combo = getattr(self.shell_feature, "model_combo", None)
+        try:
+            model = combo.currentText().strip() if combo is not None else ""
+        except RuntimeError:
+            model = ""
+        if not model:
+            model = str(profile.get("selected_model")
+                        or profile.get("default_model") or "")
+        return {
+            "connection_id": connection_id,
+            "connection_name": str(profile.get("name") or ""),
+            "model": model,
+            "project_root": str(
+                (parent or {}).get("project_root")
+                or self.settings.get("default_project_root", "") or ""),
+        }
 
     def _init_ui(self):
         self.active_chat_id = None
@@ -533,6 +626,7 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
                 worker.cancel()
             for worker in list(getattr(self, 'subagent_followers', {}).values()):
                 worker.cancel()
+            self._close_orchestration_bridge()
             self._cancel_background_jobs()
             settings_feature = getattr(self, "settings_feature", None)
             maintenance_active = getattr(

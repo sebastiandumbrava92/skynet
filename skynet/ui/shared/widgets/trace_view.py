@@ -22,6 +22,7 @@ class ExecutionTrace(QWidget):
     content_changed = Signal()
     view_subagent_requested = Signal(str)
     open_file_requested = Signal(str, str)
+    open_chat_requested = Signal(str)
     approval_reply = Signal(str, bool)
     approval_always = Signal(str)
     answer_requested = Signal(str)
@@ -52,6 +53,7 @@ class ExecutionTrace(QWidget):
             'tool': ('tool call', 'tool calls'),
             'background': ('background task', 'background tasks'),
             'subagent': ('subagent', 'subagents'),
+            'agent': ('chat action', 'chat actions'),
             'question': ('question', 'questions'),
         }
         running = 0
@@ -122,6 +124,7 @@ class ExecutionTrace(QWidget):
             widget.event_expanded_changed.connect(self._remember_event)
             widget.view_subagent_requested.connect(self.view_subagent_requested)
             widget.open_file_requested.connect(self.open_file_requested)
+            widget.open_chat_requested.connect(self.open_chat_requested)
             widget.approval_reply.connect(self.approval_reply)
             widget.approval_always.connect(self.approval_always)
             widget.answer_requested.connect(
@@ -135,6 +138,7 @@ class ExecutionTrace(QWidget):
             widget.event_expanded_changed.connect(self._remember_event)
             widget.view_subagent_requested.connect(self.view_subagent_requested)
             widget.open_file_requested.connect(self.open_file_requested)
+            widget.open_chat_requested.connect(self.open_chat_requested)
             widget.approval_reply.connect(self.approval_reply)
             widget.approval_always.connect(self.approval_always)
             widget.answer_requested.connect(

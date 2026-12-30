@@ -87,6 +87,21 @@ def test_response_view_incremental_parts_match_full_parse(qtbot):
     assert view.text() == text
 
 
+def test_response_view_incremental_code_fence_split_mid_header(qtbot):
+    view = ResponseView(MarkdownView)
+    qtbot.addWidget(view)
+    view.set_streaming(True)
+    text = ""
+    chunks = ["```py", "thon\nprint(1)\n", "```"]
+    for chunk in chunks:
+        text += chunk
+        view.set_markdown(text)
+        assert view._parsed_parts == markdown_parts(text)
+    view.set_streaming(False)
+    assert view._parsed_parts == markdown_parts(text)
+    assert view.text() == text
+
+
 def test_trims_spaces_inside_strong_emphasis():
     assert normalize_strong_emphasis("** text **") == "**text**"
     assert normalize_strong_emphasis("** text**") == "**text**"

@@ -143,8 +143,11 @@ class ChatSubmissionMixin:
 
     def _route_submission(self, chat, context_key, text, attached_files, profile,
                           model, queued, delivery, *, send_options=None,
-                          view_payload=False, source_view=None):
+                          view_payload=False, source_view=None, origin=None):
         host = self.host
+        effective_origin = deepcopy(origin) if isinstance(origin, dict) else None
+        if effective_origin is None and isinstance(queued, dict) and isinstance(queued.get("origin"), dict):
+            effective_origin = deepcopy(queued["origin"])
         if not (view_payload and getattr(source_view, "is_mirror", False)):
             self.recents.mark_active(chat['id'])
         _active_request_id, active_request = self.request_for_chat(chat['id'])
@@ -161,12 +164,15 @@ class ChatSubmissionMixin:
                 self._notify_view_prompt_cleared(source_view, context_key)
             return True, None
         if not queued and (self.request_for_chat(chat["id"])[0] or self.queue.has(chat["id"])):
-            self.queue.enqueue(chat["id"], {
+            queued_item = {
                 "chat_id": chat["id"], "text": text, "files": attached_files,
                 "connection_id": profile["id"], "model": model,
                 "project_root": chat.get("project_root", ""),
                 "thinking": thinking,
-                "queued_at": time.monotonic()})
+                "queued_at": time.monotonic()}
+            if effective_origin:
+                queued_item["origin"] = deepcopy(effective_origin)
+            self.queue.enqueue(chat["id"], queued_item)
             if view_payload:
                 self._notify_view_prompt_cleared(source_view, context_key)
             else:
@@ -182,7 +188,8 @@ class ChatSubmissionMixin:
             return True, None
         self._apply_send_connection(
             chat, profile, model, queued, update_shell=not view_payload)
-        if not chat["messages"]:
+        if (not chat["messages"]
+                and str(chat.get("title") or "").strip() in ("", "New chat")):
             title = text.splitlines()[0][:64]
             self.conversations.rename(chat["id"], title)
             self._publish_session(
@@ -203,11 +210,14 @@ class ChatSubmissionMixin:
                 user_message.pop(key, None)
             user_message.pop('inbox_error', None)
         else:
-            user_message = Message.from_dict({
+            message_data = {
                 "role": "user", "content": text, "connection_id": profile["id"],
                 "connection_name": profile["name"], "model": model,
                 "created": time.time(),
-            }).to_dict()
+            }
+            if effective_origin:
+                message_data["origin"] = deepcopy(effective_origin)
+            user_message = Message.from_dict(message_data).to_dict()
             self.conversations.append_message(chat["id"], user_message)
             appended = True
         if attached_files:
@@ -253,13 +263,22 @@ class ChatSubmissionMixin:
             messages = self._messages_for_request(chat)
             tool_policy = dict(self.settings.get("agent_tool_policy", {}))
             tool_policy["allowed_tools"] = self.actions.allowed_tools_for_project(chat.get("project_root", ""))
+            bridge = getattr(self, "orchestration_bridge", None)
+            app_origin = None
+            if bridge is not None:
+                app_origin = {
+                    "kind": "agent",
+                    "chat_id": str(chat.get("id") or ""),
+                    "request_id": request_id,
+                }
             worker = APIWorker(profile, "chat", request_id, model, messages,
                                thinking, float(self.settings.get("temperature", 0.7)),
                                project_root=chat.get("project_root", ""),
                                tools_enabled=bool(self.settings.get("project_tools_enabled", True)),
                                tool_policy=tool_policy,
                                request_timeout=int(self.settings.get("request_timeout", 180)),
-                               proxy_url=str(self.settings.get("proxy_url", "")))
+                               proxy_url=str(self.settings.get("proxy_url", "")),
+                               app_tools=bridge, app_origin=app_origin)
         worker.signals.form_requested.connect(self.form_requested)
         worker.signals.form_updated.connect(self.form_updated)
         worker.signals.phase.connect(self.request_phase)
@@ -356,7 +375,7 @@ class ChatSubmissionMixin:
 
     def _send_message_for_chat(self, chat_id, text, *, attachments=None,
                                send_options=None, delivery="steer",
-                               source_view=None):
+                               source_view=None, origin=None):
         """Submit a view-owned prompt to one explicit conversation."""
         text = str(text or "").strip()
         if not text:
@@ -412,7 +431,7 @@ class ChatSubmissionMixin:
             target["chat"], target["context_key"], target["text"],
             target["attached_files"], target["profile"], target["model"],
             None, delivery, send_options=options,
-            view_payload=True, source_view=source_view)
+            view_payload=True, source_view=source_view, origin=origin)
         if handled:
             return user_message if user_message is not None else True
         self._start_submission_worker(

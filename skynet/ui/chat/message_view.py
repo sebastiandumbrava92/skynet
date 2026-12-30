@@ -491,6 +491,41 @@ class MessageViewFeature:
             layout.addWidget(note)
         return content
 
+    def _build_origin(self, layout, frame, message):
+        origin = message.get("origin")
+        if not isinstance(origin, dict) or not origin:
+            return
+        parent_id = origin.get("chat_id")
+        parent = next(
+            (chat for chat in self.chats
+             if isinstance(chat, dict) and chat.get("id") == parent_id),
+            None)
+        if parent is not None:
+            title = str(parent.get("title") or "another chat")
+            text = f"Orchestrated by {title}"
+        elif isinstance(parent_id, str) and parent_id:
+            text = "Orchestrated prompt"
+        else:
+            text = "Automated prompt"
+        row = QWidget(frame)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(6)
+        badge = label(text, "eventMeta")
+        badge.setToolTip(
+            "This prompt was sent automatically by an agent, not typed by hand.")
+        row_layout.addWidget(badge)
+        if parent is not None:
+            open_parent = QPushButton("Open parent chat", row)
+            open_parent.setObjectName("quiet")
+            open_parent.setToolTip("Open the conversation that sent this prompt")
+            open_parent.clicked.connect(
+                lambda checked=False, chat_id=parent_id:
+                    self.surface.open_chat(chat_id))
+            row_layout.addWidget(open_parent)
+        row_layout.addStretch(1)
+        layout.addWidget(row)
+
     def _build_content(self, layout, frame, message, role, live_id,
                        defer_content, deferred):
         surface = self.surface
@@ -530,6 +565,7 @@ class MessageViewFeature:
                 prompt_truncation = (prompt_text, preview)
         if role == "user":
             layout.addWidget(content)
+            self._build_origin(layout, frame, message)
             if prompt_truncation is not None:
                 self._add_prompt_truncation(
                     layout, frame, content, *prompt_truncation)
@@ -639,6 +675,7 @@ class MessageViewFeature:
                             cid, key, expanded, row_scope))
                 trace.view_subagent_requested.connect(surface.show_subagent_transcript)
                 trace.open_file_requested.connect(surface.open_file_viewer)
+                trace.open_chat_requested.connect(surface.open_chat)
                 if live_id:
                     trace.approval_reply.connect(
                         lambda call_id, allowed, rid=live_id:

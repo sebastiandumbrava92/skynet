@@ -323,6 +323,18 @@ class HostMessageViewSurface:
     def show_subagent_transcript(self, session_id):
         self._host.chat_page_feature.show_subagent_transcript(session_id)
 
+    def open_chat(self, chat_id):
+        opener = getattr(self._host.chat_page_feature, "open_recent_chat", None)
+        if callable(opener):
+            opener(chat_id)
+            return True
+        host = getattr(self._host, "_window", self._host)
+        opener = getattr(getattr(host, "chat_page_feature", None), "open_recent_chat", None)
+        if callable(opener):
+            opener(chat_id)
+            return True
+        return False
+
     def open_file_viewer(self, path, event_id=''):
         return self._host.product_feature.open_file_viewer(
             path, event_id=event_id, chat_id=self._host.active_chat_id)

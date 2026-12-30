@@ -34,11 +34,13 @@ class GenericEventCard(QFrame):
     approval_reply = Signal(str, bool)
     approval_always = Signal(str)
     expansion_changed = Signal(bool)
+    open_chat_requested = Signal(str)
 
     def __init__(self, event, parent=None, interactive=False):
         super().__init__(parent)
         self.setObjectName('eventCard')
         self._event = {}
+        self._chat_id = ''
         self.interactive = bool(interactive)
         self._approval_expanded = False
         self._setting_checked = False
@@ -48,12 +50,18 @@ class GenericEventCard(QFrame):
         self.toggle = QPushButton()
         self.toggle.setObjectName('quiet')
         self.toggle.setCheckable(True)
+        self.open_chat_button = QPushButton('Open chat')
+        self.open_chat_button.setObjectName('quiet')
+        self.open_chat_button.setToolTip('Open this conversation in Skynet')
+        self.open_chat_button.hide()
+        self.open_chat_button.clicked.connect(self._open_chat)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         self.details.setMaximumHeight(220)
         self.details.hide()
         self.toggle.toggled.connect(self._set_expanded)
         layout.addWidget(self.toggle)
+        layout.addWidget(self.open_chat_button, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.approval_bar = QWidget()
         approval = QHBoxLayout(self.approval_bar)
@@ -111,13 +119,23 @@ class GenericEventCard(QFrame):
             return
         self.approval_always.emit(str(self._event.get('id') or ''))
 
+    def _open_chat(self, _checked=False):
+        if self._chat_id:
+            self.open_chat_requested.emit(self._chat_id)
+
     def update_event(self, event):
         self._event = dict(event)
         state = event.get('state') if isinstance(event.get('state'), str) else 'running'
         name = event.get('name') if isinstance(event.get('name'), str) and event.get('name') else 'tool'
         duration = save_duration(event)
-        self.toggle.setIcon(icon('tool', color('text_faint'), 14))
+        kind = event_kind(event)
+        self.toggle.setIcon(icon(
+            'agent' if kind == 'agent' else 'tool', color('text_faint'), 14))
         self.toggle.setIconSize(QSize(14, 14))
+        metadata = event.get('metadata') if isinstance(event.get('metadata'), dict) else {}
+        chat_id = metadata.get('chat_id')
+        self._chat_id = chat_id if isinstance(chat_id, str) else ''
+        self.open_chat_button.setVisible(bool(self._chat_id))
         self.toggle.setText(
             f"{name} · {state.replace('_', ' ')}"
             + (f" · {duration}" if duration else ''))
@@ -125,7 +143,6 @@ class GenericEventCard(QFrame):
         arguments = event.get('arguments')
         if arguments:
             parts.append('Arguments\n' + json.dumps(arguments, indent=2, ensure_ascii=False))
-        metadata = event.get('metadata')
         if metadata:
             parts.append('Metadata\n' + json.dumps(metadata, indent=2, ensure_ascii=False))
         if 'output' in event:
@@ -419,6 +436,7 @@ class ToolActivity(QWidget):
     expanded_changed = Signal(str, bool)
     view_subagent_requested = Signal(str)
     open_file_requested = Signal(str, str)
+    open_chat_requested = Signal(str)
     approval_reply = Signal(str, bool)
     approval_always = Signal(str)
     answer_requested = Signal()
@@ -494,6 +512,8 @@ class ToolActivity(QWidget):
             card.view_requested.connect(self.view_subagent_requested.emit)
         if hasattr(card, 'open_file_requested'):
             card.open_file_requested.connect(self.open_file_requested.emit)
+        if hasattr(card, 'open_chat_requested'):
+            card.open_chat_requested.connect(self.open_chat_requested.emit)
         if hasattr(card, 'answer_requested'):
             card.answer_requested.connect(self.answer_requested.emit)
         if key in self.expanded_keys:
