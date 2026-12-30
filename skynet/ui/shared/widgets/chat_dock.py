@@ -248,7 +248,9 @@ class ChatDockTile(QAbstractButton):
         if self._reduced_motion() or not self._busy_active:
             self._busy_timer.stop()
             return
-        self._busy_phase = (self._busy_phase + BUSY_PHASE_STEP) % 1.0
+        # The rounded path runs clockwise, so decreasing the phase moves the
+        # orbit counter-clockwise to match BusySpinner.
+        self._busy_phase = (self._busy_phase - BUSY_PHASE_STEP) % 1.0
         self.update()
 
     def showEvent(self, event):

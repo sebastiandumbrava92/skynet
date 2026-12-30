@@ -624,7 +624,7 @@ class ActivityIndicator(QWidget):
 
     def _advance(self):
         if not self._reduced():
-            self.phase = (self.phase + 20) % 360
+            self.phase = (self.phase + 30) % 360
         self.update()
 
     def setText(self, text):
@@ -642,7 +642,7 @@ class ActivityIndicator(QWidget):
         pen = QPen(QColor(color('text_faint')), 1.8)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
-        painter.drawArc(QRect(2, (self.height() - 12) // 2, 12, 12), -self.phase * 16, 265 * 16)
+        painter.drawArc(QRect(2, (self.height() - 12) // 2, 12, 12), self.phase * 16, 255 * 16)
         font = QFont(self.font())
         font.setPixelSize(11)
         painter.setFont(font)

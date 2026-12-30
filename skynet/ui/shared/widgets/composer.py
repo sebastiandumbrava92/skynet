@@ -391,21 +391,22 @@ class ComposerShell(QFrame):
     # The comet's bright head sits at gradient stop 0.62, well clear of the
     # conical gradient's 0/1 seam. That keeps the head a smooth rounded falloff
     # instead of the hard radial cut a head parked on the seam produces. The
-    # tail runs toward the larger stops so it trails behind the clockwise
+    # tail runs toward the smaller stops so it trails behind the counter-clockwise
     # travel instead of being dragged in front of the head.
     _SWEEP_PEAK = 0.62
     _SWEEP_STOPS = (
         (0.000, 0.00),
-        (0.300, 0.00),
-        (0.520, 0.02),
-        (0.570, 0.10),
-        (0.600, 0.38),
-        (0.615, 0.85),
+        (0.240, 0.00),
+        (0.370, 0.00),
+        (0.450, 0.12),
+        (0.530, 0.28),
+        (0.585, 0.55),
         (0.620, 1.00),
-        (0.655, 0.55),
-        (0.710, 0.28),
-        (0.790, 0.12),
-        (0.870, 0.00),
+        (0.625, 0.85),
+        (0.640, 0.38),
+        (0.670, 0.10),
+        (0.720, 0.02),
+        (0.940, 0.00),
         (1.000, 0.00),
     )
     # Progressively wider, fainter strokes soften the comet into a bloom
@@ -419,7 +420,9 @@ class ComposerShell(QFrame):
 
         path = QPainterPath()
         path.addRoundedRect(rect, radius, radius)
-        phase = (self._sweep_angle % 360.0) / 360.0
+        # Traverse the clockwise rounded path backwards to match the
+        # counter-clockwise spin used by BusySpinner.
+        phase = (1.0 - (self._sweep_angle % 360.0) / 360.0) % 1.0
         head = path.pointAtPercent(phase)
         # Pin the gradient's bright stop to the head's actual spot on the
         # perimeter, so the light travels at an even pace instead of racing

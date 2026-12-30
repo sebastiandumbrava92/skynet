@@ -172,7 +172,7 @@ class DictateButton(QPushButton):
             pen = QPen(QColor(tint), 1.5)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
-            painter.drawArc(rect, -self._phase * 16, 265 * 16)
+            painter.drawArc(rect, self._phase * 16, 255 * 16)
             painter.end()
             return
         if self._state == DICTATE_STATE_LISTENING:
