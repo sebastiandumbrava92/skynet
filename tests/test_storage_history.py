@@ -215,3 +215,37 @@ def test_history_limits_are_bounded_and_defaulted():
     assert limits.tool_output_max_kb == 0
     assert limits.keep_reasoning is False
     assert limits.keep_attachment_text is False
+
+
+def test_large_profile_skips_inline_fts5_upgrade_and_searches_via_like(
+        storage_info, monkeypatch):
+    from skynet.storage import history_schema, history_store
+
+    history = HistoryStore(storage_info)
+    try:
+        history.sync([_chat("c1", "Release notes")])
+        connection = history.connection()
+        with connection:
+            connection.execute("DROP TRIGGER IF EXISTS conversations_fts_ai")
+            connection.execute("DROP TRIGGER IF EXISTS conversations_fts_ad")
+            connection.execute("DROP TRIGGER IF EXISTS conversations_fts_au")
+            connection.execute("DROP TABLE IF EXISTS conversation_search_fts")
+            connection.execute("PRAGMA user_version = 6")
+    finally:
+        history.close()
+
+    monkeypatch.setattr(history_schema, "DEFERRED_FTS_BYTES", 4)
+    monkeypatch.setattr(history_store, "DEFERRED_MIGRATION_BYTES", 4)
+    reopened = HistoryStore(storage_info)
+    try:
+        connection = reopened.connection()
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        fts_row = connection.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'conversation_search_fts'"
+        ).fetchone()
+        assert fts_row is None
+        assert reopened.search_chat_ids("release") == {"c1"}
+        assert reopened.search_chat_ids("release", fields=("user",), mode="all") == {"c1"}
+    finally:
+        reopened.close()

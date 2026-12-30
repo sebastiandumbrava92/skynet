@@ -180,18 +180,27 @@ def chat_search_text(chat):
 
 def message_search_text(message):
     """Return searchable text from visible prose, reasoning, and tool output."""
-    record = _as_message(message)
-    if record is None:
-        return ''
+    if isinstance(message, dict):
+        content = message.get('content')
+        thinking = message.get('thinking')
+        steps = message.get('execution_steps')
+        tool_events = message.get('tool_events')
+    else:
+        record = _as_message(message)
+        if record is None:
+            return ''
+        content = record.content
+        thinking = record.thinking
+        steps = record.execution_steps
+        tool_events = record.tool_events
     parts = []
 
     def add(value):
         if isinstance(value, str) and value:
             parts.append(value)
 
-    add(record.content)
-    add(record.thinking)
-    steps = record.execution_steps if isinstance(record.execution_steps, list) else None
+    add(content)
+    add(thinking)
     if isinstance(steps, list):
         for step in steps:
             if not isinstance(step, dict):
@@ -207,7 +216,7 @@ def message_search_text(message):
                             add(metadata.get('command'))
                             add(metadata.get('query'))
                             add(metadata.get('file'))
-    for event in record.tool_events or []:
+    for event in tool_events or []:
         if isinstance(event, ToolEvent):
             add(event.output)
             metadata = event.metadata

@@ -217,9 +217,6 @@ class ShellChromeMixin:
                     finally:
                         host.setUpdatesEnabled(True)
                     host.update()
-                    for child in host.findChildren(QWidget):
-                        if child.isVisible():
-                            child.update()
                     if scroll_positions:
                         def _restore_scrolls():
                             for area, value in scroll_positions:

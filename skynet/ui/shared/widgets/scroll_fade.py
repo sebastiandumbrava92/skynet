@@ -30,6 +30,8 @@ class ScrollEdgeFade(QWidget):
         bar.valueChanged.connect(self._refresh)
         bar.rangeChanged.connect(self._refresh)
         viewport.installEventFilter(self)
+        self._last_geometry = None
+        self._last_edges = None
         self._refresh()
 
     def edges(self):
@@ -38,14 +40,23 @@ class ScrollEdgeFade(QWidget):
         return (bar.value() > bar.minimum(), bar.value() < bar.maximum())
 
     def _refresh(self, *_args):
-        self.setGeometry(self._area.viewport().rect())
-        self.raise_()
-        self.update()
+        geometry = self._area.viewport().rect()
+        edges = self.edges()
+        geometry_changed = geometry != self._last_geometry
+        if geometry_changed:
+            self._last_geometry = geometry
+            self.setGeometry(geometry)
+            self.raise_()
+        if geometry_changed or edges != self._last_edges:
+            self._last_edges = edges
+            self.update()
 
     def eventFilter(self, watched, event):
         if (watched is self._area.viewport()
                 and event.type() in (QEvent.Type.Resize, QEvent.Type.Show)):
             self._refresh()
+            if event.type() == QEvent.Type.Show:
+                self.update()
         return super().eventFilter(watched, event)
 
     def changeEvent(self, event):

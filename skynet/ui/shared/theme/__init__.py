@@ -1,6 +1,7 @@
 """Design tokens, QSS, typography, and the built-in vector icon set."""
 import re
 import weakref
+from functools import lru_cache
 
 from PySide6.QtCore import QByteArray, QSize, Qt
 from PySide6.QtGui import (
@@ -268,10 +269,15 @@ def resolve_tint(tint, default="text_muted"):
     return str(tint), None
 
 
-def color(key):
-    value = THEMES[_current_theme].get(
+@lru_cache(maxsize=512)
+def _theme_color(theme, key):
+    value = THEMES.get(theme, THEMES[appearance.DEFAULT_THEME]).get(
         key, THEMES[appearance.DEFAULT_THEME].get(key, '#000000'))
     return _ThemeColor(value, key)
+
+
+def color(key):
+    return _theme_color(_current_theme, key)
 
 
 def theme_colors(name=None):
@@ -330,11 +336,11 @@ def text_scale():
     return float(app.property("skynet_text_scale") or 1.0) if app else 1.0
 
 
-def markdown_css(name=None):
-    c = theme_colors(name)
-    mono = _preferred_family(MONO_FONT)
+@lru_cache(maxsize=32)
+def _markdown_css(selected, scale, mono):
+    c = theme_colors(selected)
     return (
-        f"body {{ color: {c['text']}; font-size: {MARKDOWN_BODY_PX * text_scale():g}px; }} "
+        f"body {{ color: {c['text']}; font-size: {MARKDOWN_BODY_PX * scale:g}px; }} "
         f"p {{ line-height: 1.7; margin: 0 0 0.8em 0; }} "
         f"h1, h2, h3, h4 {{ color: {c['text']}; font-weight: 650; line-height: 1.3; "
         f"margin: 1.35em 0 0.45em 0; }} "
@@ -358,10 +364,21 @@ def markdown_css(name=None):
     )
 
 
+def markdown_css(name=None):
+    selected = normalize_theme_name(name or _current_theme)
+    return _markdown_css(
+        selected, text_scale(), _preferred_family(MONO_FONT))
+
+
 def _preferred_family(candidates):
     """Pick a single installed family; Qt treats a comma list as one family."""
     if QApplication.instance() is None:
         return candidates[0]
+    return _preferred_family_cached(candidates)
+
+
+@lru_cache(maxsize=8)
+def _preferred_family_cached(candidates):
     try:
         families = set(QFontDatabase.families())
     except Exception:  # noqa: BLE001 - boundary: surface failure without crashing

@@ -94,7 +94,8 @@ class ChatStreamMixin:
         # A full Markdown re-layout gets progressively more expensive as a
         # response grows. Coalesce more aggressively once it is large so the
         # event loop keeps servicing input between updates.
-        interval = 40 if length < 16_000 else 90 if length < 64_000 else 180
+        interval = (40 if length < 4_000 else 80 if length < 16_000
+                    else 140 if length < 64_000 else 220)
         if host.stream_render_timer.interval() != interval:
             host.stream_render_timer.setInterval(interval)
         if not host.stream_render_timer.isActive():
@@ -401,6 +402,22 @@ class ChatStreamMixin:
             # The card may have been removed from the dashboard mid-stream.
             pass
 
+    @staticmethod
+    def _request_text_has_visible(request, key="content"):
+        """Return whether streamed text has non-whitespace without joining parts."""
+        try:
+            parts = request.get(key + "_parts")
+        except AttributeError:
+            return False
+        if isinstance(parts, list):
+            for part in parts:
+                if isinstance(part, str) and part.strip():
+                    return True
+            if parts:
+                return False
+        value = request.get(key)
+        return isinstance(value, str) and bool(value.strip())
+
     def _context_usage_values(self, request):
         """Return ``(text, percent, show_meter, tooltip, meter_tooltip)``.
 
@@ -458,14 +475,11 @@ class ChatStreamMixin:
                         "not total session context."))
             return (f"Observed output ~{estimate:,} tokens · {rate:.1f} tps",
                     None, False, tooltip, "")
-        content_text = self._request_text(request)
-        thinking_text = self._request_text(request, "thinking")
-        estimate_chat = dict(chat)
-        estimate_chat["messages"] = list(chat.get("messages", [])) + [{
-            "role": "assistant",
-            "content": content_text + thinking_text,
-        }]
-        observed_chars = len(content_text) + len(thinking_text)
+        # Check the length-based estimate cache before joining the growing
+        # stream buffers or copying the chat transcript.
+        observed_chars = (
+            self._request_text_length(request)
+            + self._request_text_length(request, "thinking"))
         now = time.monotonic()
         cached = request.get("live_context_estimate")
         cached_chars = request.get("live_context_estimate_chars", -1)
@@ -473,6 +487,13 @@ class ChatStreamMixin:
         if (not isinstance(cached, int) or cached_chars < 0
                 or abs(observed_chars - cached_chars) >= 512
                 or now - last_at >= 0.25):
+            content_text = self._request_text(request)
+            thinking_text = self._request_text(request, "thinking")
+            estimate_chat = dict(chat)
+            estimate_chat["messages"] = list(chat.get("messages", [])) + [{
+                "role": "assistant",
+                "content": content_text + thinking_text,
+            }]
             estimate = self.estimate_context(estimate_chat)
             request["live_context_estimate"] = estimate
             request["live_context_estimate_chars"] = observed_chars
@@ -748,12 +769,15 @@ class ChatStreamMixin:
                 'observed_stream_chars',
                 self._request_text_length(request)
                 + self._request_text_length(request, 'thinking')) + len(text)
-            before = self._request_text(request)
+            visible_chunk = bool(text.strip())
+            previously_visible = (
+                self._request_text_has_visible(request, "content")
+                if visible_chunk else False)
             self._append_request_text(request, "content", text)
-            if text.strip() and not before.strip():
+            if visible_chunk and not previously_visible:
                 request['text_visible_at'] = time.time()
             steps = self._timeline_steps(request)
-            if text.strip() and steps and isinstance(steps[-1], dict):
+            if visible_chunk and steps and isinstance(steps[-1], dict):
                 last = steps[-1]
                 active_tool = (
                     last.get("kind") == "tools"

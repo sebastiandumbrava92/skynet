@@ -114,6 +114,22 @@ def test_active_stream_marks_unread_only_while_reader_is_paused():
     assert following.unread_marks == 0
 
 
+def test_content_visibility_timestamp_is_set_once_for_non_whitespace():
+    stream = _ContentStream(request_chat_id="c1", active_chat_id="c1",
+                            following=True)
+    request = stream.requests["r1"]
+
+    stream._on_content("r1", "  \n")
+    assert "text_visible_at" not in request
+
+    stream._on_content("r1", "hello")
+    first = request["text_visible_at"]
+    assert isinstance(first, float)
+
+    stream._on_content("r1", " world")
+    assert request["text_visible_at"] == first
+
+
 def test_approval_wait_is_recorded_when_the_prompt_resolves():
     waiting = ChatStreamMixin._track_approval_wait(
         {"state": "awaiting_approval", "id": "t1"}, None)

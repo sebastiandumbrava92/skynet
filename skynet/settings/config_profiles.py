@@ -76,16 +76,21 @@ def _cfg_disabled_system_messages(value):
             if isinstance(model, str)}
 
 
+_OLLAMA_OPTION_LIMITS = {
+    key: (minimum, maximum)
+    for key, _label, minimum, maximum, _step, _default, _help, _local_only
+    in OLLAMA_OPTION_SPECS
+}
+
+
 def _cfg_ollama_options(value):
     if not isinstance(value, dict):
         return {}
-    specs = {key: (minimum, maximum) for key, _label, minimum, maximum, _step,
-             _default, _help, _local_only in OLLAMA_OPTION_SPECS}
     result: dict = {}
     for key, option in value.items():
-        if key not in specs or not _cfg_finite_number(option):
+        if key not in _OLLAMA_OPTION_LIMITS or not _cfg_finite_number(option):
             continue
-        minimum, maximum = specs[key]
+        minimum, maximum = _OLLAMA_OPTION_LIMITS[key]
         if isinstance(minimum, int):
             if isinstance(option, float) and not option.is_integer():
                 continue

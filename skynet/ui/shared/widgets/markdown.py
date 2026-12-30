@@ -13,6 +13,7 @@ from PySide6.QtGui import (
     QTextImageFormat,
 )
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
     QFrame,
     QSizePolicy,
     QTextBrowser,
@@ -325,7 +326,7 @@ def escape_raw_html(text):
     return ''.join(out)
 
 
-MARKDOWN_CHUNK_LIMIT = 12_000
+MARKDOWN_CHUNK_LIMIT = 3_000
 
 
 def split_markdown_chunks(text, limit=MARKDOWN_CHUNK_LIMIT):
@@ -342,7 +343,10 @@ def split_markdown_chunks(text, limit=MARKDOWN_CHUNK_LIMIT):
     chunks = []
     start = 0
     length = len(text)
-    math_ranges = [(span.start, span.end) for span in math_spans(text)]
+    math_ranges = (
+        [(span.start, span.end) for span in math_spans(text)]
+        if "$" in text or "\\" in text else []
+    )
     while length - start > limit:
         cut = start + limit
         floor = start + limit // 2
@@ -407,7 +411,7 @@ class MarkdownBlock(QWidget):
         layout.setSpacing(0)
         self.layout = layout
 
-    def set_markdown(self, text):
+    def set_markdown(self, text, *, compute_append=True):
         text = text or ''
         self._text = text
         chunks = split_markdown_chunks(text)
@@ -419,7 +423,7 @@ class MarkdownBlock(QWidget):
         self.layout.activate()
         for view, chunk in zip(self.views, chunks, strict=False):
             if getattr(view, '_markdown_source', None) != chunk:
-                view.set_markdown(chunk)
+                view.set_markdown(chunk, compute_append=compute_append)
         while len(self.views) > len(chunks):
             view = self.views.pop()
             release_focus_before_removal(view)
@@ -446,7 +450,9 @@ class ResponseView(QWidget):
         self.markdown_factory = markdown_factory
         self.parts = []
         self._source_text = ''
+        self._parsed_parts = []
         self._streaming = False
+        self._unclosed_code = False
         self._height_sync_timer = QTimer(self)
         self._height_sync_timer.setSingleShot(True)
         self._height_sync_timer.timeout.connect(self._sync_height)
@@ -490,8 +496,16 @@ class ResponseView(QWidget):
             self._chunk_timer.stop()
             pending = self._stream_buffer.take()
             if pending is not None:
+                # Keep the streaming flag for the final queued delta so the
+                # reveal callback still animates completion-only text.
                 self._apply_markdown(pending)
-        self._streaming = streaming
+            self._streaming = False
+            if self._unclosed_code and self._source_text:
+                # A still-open fenced block was rendered in streaming mode;
+                # finalize it once without re-parsing closed code blocks.
+                self._apply_markdown(self._source_text)
+        else:
+            self._streaming = True
         if changed:
             self._sync_height()
             self._queue_height_sync()
@@ -542,6 +556,52 @@ class ResponseView(QWidget):
         self._chunk_timer.stop()
         self._apply_markdown(text)
 
+    def _update_code_part(self, widget, language, value, closed, created, reveal_active):
+        # Highlight only once the fence closes; an open block stays
+        # plain text so Pygments does not re-tokenize every chunk.
+        block_streaming = bool(self._streaming and not closed)
+        if block_streaming:
+            self._unclosed_code = True
+        code_state = (language, value, block_streaming)
+        if not created and getattr(widget, "_rendered_code_state", None) == code_state:
+            return None
+        old_plain = None
+        if reveal_active:
+            old_plain = (
+                "" if created
+                else getattr(widget, "_rendered_plain", None))
+            if old_plain is None:
+                old_plain = widget.view.document().toPlainText()
+        widget.update_code(language, value, streaming=block_streaming)
+        widget._rendered_code_state = code_state
+        if not reveal_active:
+            widget._rendered_plain = None
+            return None
+        new_plain = widget.view.document().toPlainText()
+        widget._rendered_plain = new_plain
+        if new_plain == old_plain:
+            return None
+        widget.view._append_region = text_append_region(
+            widget.view, old_plain, new_plain)
+        widget.view._append_cells = text_append_cells(
+            widget.view, old_plain, new_plain)
+        widget.view._append_rewritten = False
+        return widget.view
+
+    def _activate_reveal_ancestors(self):
+        # Growing the document changes child heights before Qt updates
+        # the containing layouts. Scope synchronous activation to the
+        # enclosing scroll container rather than walking up to the window.
+        ancestor = self
+        while ancestor is not None:
+            layout = QWidget.layout(ancestor)
+            if layout is not None:
+                layout.activate()
+            parent = ancestor.parentWidget()
+            if isinstance(parent, QAbstractScrollArea):
+                break
+            ancestor = parent
+
     def _apply_markdown(self, text):
         previous = self._source_text
         # Finalization still visits code blocks to finish syntax highlighting.
@@ -552,12 +612,43 @@ class ResponseView(QWidget):
         # restarted at every delta boundary. Finalization may trim trailing
         # whitespace, leaving the new text as a prefix of the old snapshot;
         # that is still a continuation and must not cancel the running reveal.
-        appended = bool(previous) and bool(text) and (
-            text.startswith(previous) or previous.startswith(text))
+        prefix_append = bool(previous) and bool(text) and text.startswith(previous)
+        appended = prefix_append or (
+            bool(previous) and bool(text) and previous.startswith(text))
         if self._before_update_callback is not None and not appended:
             self._before_update_callback()
         self._source_text = text
-        parts = markdown_parts(text)
+        self._unclosed_code = False
+        parts = None
+        if prefix_append and self._parsed_parts:
+            delta = text[len(previous):]
+            if (delta and '```' not in delta and '~~~' not in delta
+                    and delta[0] not in '`~'):
+                kind, language, value, closed = self._parsed_parts[-1]
+                if kind == 'code' and not closed:
+                    parts = [
+                        *self._parsed_parts[:-1],
+                        ('code', language, value + delta, False),
+                    ]
+                elif kind == 'markdown':
+                    parts = [
+                        *self._parsed_parts[:-1],
+                        ('markdown', language, value + delta, True),
+                    ]
+                elif previous.endswith('\n'):
+                    parts = [
+                        *self._parsed_parts,
+                        ('markdown', '', delta, True),
+                    ]
+        if parts is None:
+            parts = markdown_parts(text)
+        self._parsed_parts = parts
+        motion_enabled = self._motion_enabled is None or self._motion_enabled()
+        reveal_active = bool(
+            self._reveal_callback is not None
+            and self._streaming
+            and motion_enabled
+        )
         changed_views = []
         for index, (kind, language, value, closed) in enumerate(parts):
             if index < len(self.parts) and self.parts[index][0] != kind:
@@ -575,44 +666,34 @@ class ResponseView(QWidget):
             else:
                 widget = self.parts[index][1]
             if kind == 'code':
-                old_plain = widget.view.document().toPlainText() if index < len(self.parts) else ''
-                if created:
-                    old_plain = ''
-                # Highlight only once the fence closes; an open block stays
-                # plain text so Pygments does not re-tokenize every chunk.
-                widget.update_code(
-                    language, value, streaming=bool(self._streaming and not closed))
-                new_plain = widget.view.document().toPlainText()
-                if new_plain != old_plain:
-                    widget.view._append_region = text_append_region(widget.view, old_plain, new_plain)
-                    widget.view._append_cells = text_append_cells(widget.view, old_plain, new_plain)
-                    widget.view._append_rewritten = False
-                    changed_views.append(widget.view)
-            else:
-                old_sources = {id(v): getattr(v, '_markdown_source', '') for v in widget.views}
-                widget.set_markdown(value)
-                changed_views.extend(
-                    v for v in widget.views
-                    if old_sources.get(id(v), '') != getattr(v, '_markdown_source', '')
-                    and (getattr(v, '_append_cells', None)
-                         or getattr(v, '_append_rewritten', False)))
+                changed_view = self._update_code_part(
+                    widget, language, value, closed, created, reveal_active)
+                if changed_view is not None:
+                    changed_views.append(changed_view)
+            elif created or getattr(widget, "_text", None) != value:
+                old_sources = (
+                    {
+                        id(v): getattr(v, '_markdown_source', '')
+                        for v in widget.views
+                    }
+                    if reveal_active else None
+                )
+                widget.set_markdown(value, compute_append=reveal_active)
+                if reveal_active and old_sources is not None:
+                    changed_views.extend(
+                        v for v in widget.views
+                        if old_sources.get(id(v), '') != getattr(v, '_markdown_source', '')
+                        and (getattr(v, '_append_cells', None)
+                             or getattr(v, '_append_rewritten', False)))
         while len(self.parts) > len(parts):
             _, widget = self.parts.pop()
             release_focus_before_removal(widget)
             self._parts_layout.removeWidget(widget); widget.hide(); widget.deleteLater()
         self._parts_layout.invalidate()
         self._sync_height()
-        if (self._reveal_callback is not None and self._streaming
-                and text != previous and text.startswith(previous)):
-            # Growing the document changes child heights before Qt updates
-            # the containing layouts. Capture against the new bounds: the old
-            # bounds clip away newly appended paragraphs entirely.
-            ancestor = self
-            while ancestor is not None:
-                layout = QWidget.layout(ancestor)
-                if layout is not None:
-                    layout.activate()
-                ancestor = ancestor.parentWidget()
+        if (reveal_active and changed_views
+                and text != previous and prefix_append):
+            self._activate_reveal_ancestors()
             for current_view in changed_views:
                 self._reveal_callback(previous, text, current_view)
         if not self._streaming:
@@ -666,6 +747,7 @@ class MarkdownView(QTextBrowser):
         self.document().documentLayout().documentSizeChanged.connect(self._sync_height)
         self._append_region = None
         self._append_cells = []
+        self._append_plain_start = 0
         # True when this update re-rendered earlier text (for example a
         # closing delimiter), so an existing reveal must not treat the whole
         # rewritten span as newly appended glyphs.
@@ -798,15 +880,18 @@ class MarkdownView(QTextBrowser):
                 cursor.setBlockFormat(block_format)
             block = block.next()
 
-    def set_markdown(self, text, *, force=False):
+    def set_markdown(self, text, *, force=False, compute_append=True):
         previous_source = getattr(self, '_markdown_source', '')
         if not force and text == previous_source and hasattr(self, '_cached_plain'):
             return
-        previous_plain = getattr(self, '_cached_plain', None)
-        if previous_plain is None:
-            previous_plain = self.document().toPlainText()
         cursor = self.textCursor()
         selection = (cursor.anchor(), cursor.position()) if cursor.hasSelection() else None
+        need_plain = compute_append or selection is not None
+        previous_plain = None
+        if need_plain:
+            previous_plain = getattr(self, '_cached_plain', None)
+            if previous_plain is None:
+                previous_plain = self.document().toPlainText()
         self._markdown_source = text
         self._height_dirty = True
         rendered = self._render_math_source(text)
@@ -815,6 +900,14 @@ class MarkdownView(QTextBrowser):
             self._format_math_images()
         self._math_layout_width = (
             self.viewport().width() if self._layout_width_ready else 0)
+        if not need_plain:
+            self._cached_plain = None
+            self._sync_height()
+            self._append_rewritten = False
+            self._append_plain_start = 0
+            self._append_region = None
+            self._append_cells = []
+            return
         new_plain = self.document().toPlainText()
         self._cached_plain = new_plain
         if selection is not None and new_plain.startswith(previous_plain):
@@ -824,6 +917,11 @@ class MarkdownView(QTextBrowser):
             self.setTextCursor(cursor)
         self._sync_height()
         self._append_rewritten = False
+        if not compute_append:
+            self._append_plain_start = len(new_plain)
+            self._append_region = None
+            self._append_cells = []
+            return
         if text.startswith(previous_source) and not new_plain.startswith(previous_plain):
             # Closing Markdown delimiters rewrite already-rendered glyphs even
             # though the source only grew. Reporting that span as appended
@@ -837,6 +935,7 @@ class MarkdownView(QTextBrowser):
                 self._append_cells = []
                 return
             previous_plain = new_plain[:append_start]
+        self._append_plain_start = len(previous_plain)
         self._append_region = self._region_for_append(
             previous_plain, new_plain)
         self._append_cells = self._cells_for_append(
@@ -885,6 +984,23 @@ class MarkdownView(QTextBrowser):
     def cells(self):
         """Return character cells for the complete current document."""
         return text_document_cells(self)
+
+    def cells_from_plain(self, start=0, end=None):
+        """Return cells from ``start`` in the rendered plain-text document.
+
+        Python character offsets are converted to Qt's UTF-16 positions so
+        streaming reveals can bound their geometry pass to a trailing window.
+        """
+        plain = getattr(self, "_cached_plain", None)
+        if plain is None:
+            plain = self.document().toPlainText()
+            self._cached_plain = plain
+        start = max(0, min(len(plain), int(start)))
+        end = len(plain) if end is None else max(start, min(len(plain), int(end)))
+        start_utf16 = len(plain[:start].encode("utf-16-le", errors="surrogatepass")) // 2
+        end_utf16 = start_utf16 + len(
+            plain[start:end].encode("utf-16-le", errors="surrogatepass")) // 2
+        return text_document_cells(self, start_utf16, end_utf16)
 
     def settle_layout(self):
         """Reflow now so a snapshot captures the complete wrapped document.

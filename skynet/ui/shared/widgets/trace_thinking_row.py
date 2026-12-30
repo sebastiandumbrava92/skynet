@@ -27,9 +27,10 @@ from skynet.ui.shared.widgets.trace_row_base import (
     _ReasoningEditor,
 )
 
-# Whole-document glyph geometry grows with the reasoning text. Above this many
-# characters, skip the full-document cell list and animate only the delta.
-_MOTION_CELL_LIMIT = 8_000
+# Recomputing every glyph rectangle on every streamed delta is quadratic in
+# the reasoning length. Keep the reveal's geometry window bounded to the recent
+# tail; when text outgrows the window, start a fresh overlay on the new delta.
+_REVEAL_WINDOW_CHARS = 600
 
 
 class ThinkingStep(PinnedRowMixin, QFrame):
@@ -63,6 +64,7 @@ class ThinkingStep(PinnedRowMixin, QFrame):
         self._text = ''
         self._rendered_text = None
         self._live = False
+        self._reveal_window_start = 0
         self._stream_buffer = StreamTextBuffer()
         self._chunk_timer = QTimer(self)
         self._chunk_timer.setInterval(STREAM_FLUSH_MS)
@@ -154,20 +156,47 @@ class ThinkingStep(PinnedRowMixin, QFrame):
         bar.setValue(bar.maximum() if follow else min(position, bar.maximum()))
         # Capture only after reflow and auto-scroll have settled. Scrollbar
         # values are in lines here, rather than the pixel offsets of QTextEdit.
-        if (region_start is not None and self._live and self.motion is not None
+        text_motion_enabled = bool(
+            self.motion is not None
+            and getattr(getattr(self.motion, "resolved", None), "text_enabled", True)
+        )
+        if (region_start is not None and self._live and text_motion_enabled
                 and self._body.isVisible()):
             end = self._body.document().characterCount() - 1
             region = self._body.append_region(region_start, end)
             if region is not None:
-                all_cells = (self._body.append_cells(0, end)
-                             if end <= _MOTION_CELL_LIMIT else None)
+                token = f"thinking:{self.motion_key}"
+                all_cells = self._window_cells(region_start, end, token)
                 self.motion.append(
-                    self._body.viewport(), f"thinking:{self.motion_key}",
+                    self._body.viewport(), token,
                     region=region,
                     cells=self._body.append_cells(region_start, end),
                     all_cells=all_cells)
 
+    def _window_cells(self, region_start, end, token):
+        """Return cell geometry for the bounded trailing reveal window."""
+        window_start = getattr(self, "_reveal_window_start", 0)
+        if (window_start < 0 or window_start > end
+                or end - window_start > _REVEAL_WINDOW_CHARS):
+            candidate = max(0, min(end, region_start))
+            if end - candidate > _REVEAL_WINDOW_CHARS:
+                self._reveal_window_start = end
+                return None
+            if window_start and self.motion is not None:
+                cancel = getattr(self.motion, "cancel", None)
+                if callable(cancel):
+                    try:
+                        cancel(token)
+                    except RuntimeError:
+                        pass
+            window_start = candidate
+        self._reveal_window_start = window_start
+        if end - window_start > _REVEAL_WINDOW_CHARS:
+            return None
+        return self._body.append_cells(window_start, end)
+
     def _release_motion(self):
+        self._reveal_window_start = 0
         if self.motion is not None:
             self.motion.release(f"thinking:{self.motion_key}")
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import time
 import uuid
 from pathlib import Path
@@ -17,6 +18,8 @@ from skynet.domain.chat_data import (
 from skynet.storage.history_codec import _CHAT_COLUMN_KEYS, _message_rows
 from skynet.storage.history_sql import (
     _BACKFILL_SQL,
+    _FTS_REBUILD_SQL,
+    _FTS_SCHEMA_STATEMENTS,
     _MESSAGE_SELECT,
     _MESSAGE_UPSERT,
     _SCHEMA_COLUMNS,
@@ -26,10 +29,14 @@ from skynet.storage.history_sql import (
 )
 from skynet.storage.paths import StorageError, apply_private_mode
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 # Large legacy profiles migrate on the next explicit maintenance pass rather
 # than blocking startup for tens of seconds. Small profiles migrate in place.
 DEFERRED_MIGRATION_BYTES = 64 * 1024 * 1024
+# Trigram FTS5 expands text several-fold and indexes every search projection
+# in one transaction. Skip inline FTS5 creation on profiles above this budget
+# so startup stays fast and search falls back to LIKE queries.
+DEFERRED_FTS_BYTES = 8 * 1024 * 1024
 
 log = logging.getLogger(__name__)
 
@@ -79,12 +86,42 @@ def ensure_schema(connection, path: Path, deferred_bytes: int) -> None:
                 )
             else:
                 _migrate_messages(connection)
+        if version < 7:
+            _ensure_search_fts(connection, min(deferred_bytes, DEFERRED_FTS_BYTES))
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         connection.commit()
     except Exception:  # boundary: best-effort
         connection.rollback()
         raise
     log.info("Initialized conversation database schema %s at %s", SCHEMA_VERSION, path)
+
+
+def _ensure_search_fts(connection, max_search_bytes: int = DEFERRED_FTS_BYTES) -> None:
+    """Create and populate the trigram FTS5 index when SQLite supports it."""
+    pending = connection.execute(
+        "SELECT COUNT(*), coalesce(sum(length(search_text)), 0) "
+        "FROM conversations"
+    ).fetchone()
+    row_count = int(pending[0] or 0) if pending is not None else 0
+    search_bytes = int(pending[1] or 0) if pending is not None else 0
+    if search_bytes > max_search_bytes:
+        log.info(
+            "Skipped trigram FTS5 index for %s conversations (%s MB of search "
+            "text); falling back to LIKE search.",
+            row_count,
+            round(search_bytes / 1_000_000, 1),
+        )
+        return
+    try:
+        for statement in _FTS_SCHEMA_STATEMENTS:
+            connection.execute(statement)
+        if row_count > 0:
+            connection.execute(_FTS_REBUILD_SQL)
+    except sqlite3.OperationalError as exc:
+        log.warning(
+            "SQLite FTS5 trigram index is unavailable; falling back to LIKE search (%s)",
+            exc,
+        )
 
 
 def _backfill_search_fields(connection) -> None:

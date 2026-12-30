@@ -86,6 +86,12 @@ class InspectorFeature:
         self._pinned_chat_id = None
         self._pinned_label = ""
         self._paused = False
+        self._context_copies = []
+        self._profile_source = None
+        self._profile_copy = None
+        self._turns_cache_key = None
+        self._turns_cache = []
+        self._turns_cache_chat = None
 
     # -- chat targets -------------------------------------------------------
 
@@ -153,6 +159,26 @@ class InspectorFeature:
         key = (str(chat_id or ""), str(resource))
         return self._generation.get(key, 0) == token
 
+    def _cached_context_copy(self, snapshot):
+        """Return an isolated snapshot copy shared across refresh ticks."""
+        for source, copied in self._context_copies:
+            if source is snapshot:
+                return copied
+        copied = deepcopy(snapshot)
+        self._context_copies.insert(0, (snapshot, copied))
+        del self._context_copies[4:]
+        return copied
+
+    def _copy_profile(self, profile):
+        if (profile is self._profile_source
+                and self._profile_copy is not None
+                and profile == self._profile_copy):
+            return self._profile_copy
+        copied = deepcopy(profile)
+        self._profile_source = profile
+        self._profile_copy = copied
+        return copied
+
     def _profile_for_chat(self, chat):
         connection_id, _model = self.chat_context(chat)
         if connection_id:
@@ -160,8 +186,8 @@ class InspectorFeature:
                 (item for item in self.connections
                  if item.get("id") == connection_id), None)
             if profile is not None:
-                return deepcopy(profile)
-        return deepcopy(self.selected_profile() or {})
+                return self._copy_profile(profile)
+        return self._copy_profile(self.selected_profile() or {})
 
     # -- request snapshots -------------------------------------------------
 
@@ -172,31 +198,40 @@ class InspectorFeature:
             if 0 <= message_index < len(messages):
                 snapshot = messages[message_index].get('request_context')
                 if isinstance(snapshot, dict):
-                    return deepcopy(snapshot)
+                    return self._cached_context_copy(snapshot)
             return {'source': 'unavailable', 'system_messages': None}
         request = self.request_for_chat(chat_id)[1]
         if request is not None:
             snapshot = request.get('request_context')
             if isinstance(snapshot, dict):
-                return deepcopy(snapshot)
+                return self._cached_context_copy(snapshot)
             return {'source': 'server_managed' if request.get('kind') == 'watch' else 'pending',
                     'provider': request.get('provider', ''),
                     'model': request.get('model', ''), 'system_messages': None}
         chat = next((item for item in self.chats if item['id'] == chat_id), {})
         snapshot = chat.get('last_request_context')
         if isinstance(snapshot, dict):
-            return deepcopy(snapshot)
+            return self._cached_context_copy(snapshot)
         for message in reversed(chat.get('messages', [])):
             if isinstance(message.get('request_context'), dict):
-                return deepcopy(message['request_context'])
+                return self._cached_context_copy(message['request_context'])
         return {'source': 'server_managed' if chat.get('opencode_session_id') else 'unavailable',
                 'system_messages': None}
 
     def _inspector_request_turns(self, chat_id):
         chat = next((item for item in self.chats if item.get('id') == chat_id), {})
+        messages = chat.get('messages', [])
+        try:
+            count = len(messages)
+        except (TypeError, RuntimeError):
+            count = 0
+        key = (chat_id, id(chat), count, chat.get('updated'))
+        if (chat is self._turns_cache_chat
+                and key == self._turns_cache_key):
+            return self._turns_cache
         turns = [{'key': 'latest', 'label': 'Latest turn', 'message_index': None}]
         ordinal = 0
-        for index, message in enumerate(chat.get('messages', [])):
+        for index, message in enumerate(messages):
             if not isinstance(message, dict) or message.get('role') != 'assistant':
                 continue
             # Match the Activity tab's assistant-message numbering rather than
@@ -210,6 +245,9 @@ class InspectorFeature:
                 label += f' · {model}'
             turns.append({'key': f'message:{index}', 'label': label,
                           'message_index': index})
+        self._turns_cache_chat = chat
+        self._turns_cache_key = key
+        self._turns_cache = turns
         return turns
 
     def _inspector_preview_snapshot(self, chat_id=None):

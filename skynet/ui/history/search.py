@@ -92,6 +92,35 @@ class HistorySearchMixin:
         if (getattr(messages, "_lazy_messages", False)
                 and not getattr(messages, "loaded", False)):
             return None
+        chat_id = chat.get("id")
+        if isinstance(chat_id, str) and chat_id and isinstance(messages, list):
+            last = messages[-1] if messages else None
+            last_sig = (
+                len(str(last.get("content") or "")),
+                len(str(last.get("thinking") or "")),
+                len(last.get("tool_events") or ()),
+                len(last.get("execution_steps") or ()),
+            ) if isinstance(last, dict) else None
+            key = (
+                chat.get("updated"),
+                chat.get("title"),
+                chat.get("project_root"),
+                chat.get("model"),
+                len(messages),
+                last_sig,
+            )
+            cache = getattr(self, "_loaded_search_cache", None)
+            if cache is None:
+                cache = {}
+                self._loaded_search_cache = cache
+            cached = cache.get(chat_id)
+            if cached is not None and cached[0] == key:
+                return cached[1]
+            fields = chat_search_fields(chat)
+            if len(cache) >= 64:
+                cache.clear()
+            cache[chat_id] = (key, fields)
+            return fields
         return chat_search_fields(chat)
 
     def _history_search_haystack(self, chat):

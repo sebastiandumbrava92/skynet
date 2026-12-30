@@ -31,6 +31,7 @@ class RecoveryStore:
     def __init__(self, storage: StorageInfo):
         self.storage = storage
         self.path: Path = storage.home / "recovery.json"
+        self._last_encoded = ""
 
     def load(self) -> dict:
         try:
@@ -73,10 +74,14 @@ class RecoveryStore:
         if not normalized:
             self.clear()
             return
+        if encoded == self._last_encoded and self.path.exists():
+            return
         atomic_write_json(self.path, payload)
         apply_private_mode(self.path, 0o600)
+        self._last_encoded = encoded
 
     def clear(self) -> None:
+        self._last_encoded = ""
         try:
             self.path.unlink()
         except FileNotFoundError:

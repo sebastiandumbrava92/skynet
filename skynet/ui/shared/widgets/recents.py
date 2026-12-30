@@ -1,6 +1,8 @@
 """Sidebar Recent Chats panel and its compact row widgets."""
 
 
+from functools import lru_cache
+
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
@@ -40,18 +42,37 @@ def _scaled(value):
     return max(1, round(value * text_scale()))
 
 
-def _font(pixel_size, weight=QFont.Weight.Normal):
-    font = QFont(ui_font_family() or _preferred_family(UI_FONT))
-    font.setPixelSize(_scaled(pixel_size))
+@lru_cache(maxsize=64)
+def _cached_font(pixel_size, weight, scale, family):
+    font = QFont(family)
+    font.setPixelSize(max(1, round(pixel_size * scale)))
     font.setWeight(weight)
     return font
 
 
+@lru_cache(maxsize=64)
+def _cached_font_metrics(pixel_size, weight, scale, family):
+    font = _cached_font(pixel_size, weight, scale, family)
+    return font, QFontMetrics(font)
+
+
+def _font_metrics(pixel_size, weight=QFont.Weight.Normal):
+    family = ui_font_family() or _preferred_family(UI_FONT)
+    return _cached_font_metrics(pixel_size, weight, text_scale(), family)
+
+
+def _font(pixel_size, weight=QFont.Weight.Normal):
+    family = ui_font_family() or _preferred_family(UI_FONT)
+    return _cached_font(pixel_size, weight, text_scale(), family)
+
+
 def recent_row_height():
     """Row height follows the application text scale instead of clipping."""
-    title = QFontMetrics(_font(TITLE_BASE_PX, QFont.Weight.DemiBold)).height()
-    meta = QFontMetrics(_font(META_BASE_PX)).height()
-    return max(MIN_ROW_HEIGHT, title + meta + _scaled(15))
+    _, title_metrics = _font_metrics(TITLE_BASE_PX, QFont.Weight.DemiBold)
+    _, meta_metrics = _font_metrics(META_BASE_PX)
+    return max(
+        MIN_ROW_HEIGHT,
+        title_metrics.height() + meta_metrics.height() + _scaled(15))
 
 
 class RecentStatusIndicator(QWidget):
@@ -134,10 +155,9 @@ class RecentChatOpenButton(QPushButton):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        title_font = _font(TITLE_BASE_PX, QFont.Weight.DemiBold)
-        meta_font = _font(META_BASE_PX)
-        title_metrics = QFontMetrics(title_font)
-        meta_metrics = QFontMetrics(meta_font)
+        title_font, title_metrics = _font_metrics(
+            TITLE_BASE_PX, QFont.Weight.DemiBold)
+        meta_font, meta_metrics = _font_metrics(META_BASE_PX)
         title_height = title_metrics.height()
         meta_height = meta_metrics.height()
         block_height = title_height + meta_height + _scaled(2)

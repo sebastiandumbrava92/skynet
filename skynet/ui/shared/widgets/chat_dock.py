@@ -10,6 +10,7 @@ the rest of the list without turning the rail into a scroll region.
 from __future__ import annotations
 
 import unicodedata
+from functools import lru_cache
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -167,10 +168,36 @@ def entry_accessible_name(entry: dict) -> str:
     return name
 
 
-def _monogram_font(pixel_size: int) -> QFont:
-    font = QFont(ui_font_family() or _preferred_family(UI_FONT))
+@lru_cache(maxsize=64)
+def _cached_monogram_font(pixel_size: int, family: str) -> QFont:
+    font = QFont(family)
     font.setPixelSize(max(1, int(pixel_size)))
     font.setWeight(QFont.Weight.DemiBold)
+    return font
+
+
+def _monogram_font(pixel_size: int) -> QFont:
+    family = ui_font_family() or _preferred_family(UI_FONT)
+    return _cached_monogram_font(int(pixel_size), family)
+
+
+@lru_cache(maxsize=256)
+def _fitted_monogram_font(
+        text: str, glyphs: int, tile_size: int, scale: float,
+        family: str) -> QFont:
+    base = (13 if glyphs == 1 else 11) * max(0.85, min(1.5, scale))
+    cap = max(8, int(tile_size * 0.48))
+    target = max(8, min(cap, round(base)))
+    limit = max(4, tile_size - 12)
+    size = target
+    font = _cached_monogram_font(size, family)
+    metrics = QFontMetrics(font)
+    while size > 7 and (
+            metrics.horizontalAdvance(text) > limit
+            or metrics.height() > limit):
+        size -= 1
+        font = _cached_monogram_font(size, family)
+        metrics = QFontMetrics(font)
     return font
 
 
@@ -194,6 +221,10 @@ class ChatDockTile(QAbstractButton):
         self._unread = False
         self._tile_size = collapsed_tile_size()
         self._focus_visible = False
+        self._monogram_value = ""
+        self._orbit_track_key = None
+        self._orbit_track = None
+        self._orbit_points = []
         self._busy_phase = (sum(ord(char) for char in str(
             (entry or {}).get("id") or "chat")) % 100) / 100.0
         self._busy_timer = QTimer(self)
@@ -220,6 +251,7 @@ class ChatDockTile(QAbstractButton):
 
     def set_entry(self, entry: dict):
         self._entry = dict(entry or {})
+        self._monogram_value = monogram_text(self._entry.get("title") or "")
         self._status_kind = str(self._entry.get("status_kind") or "")
         self._busy_active = bool(
             self._entry.get("busy")) and self._status_kind != "attention"
@@ -271,7 +303,7 @@ class ChatDockTile(QAbstractButton):
             Qt.FocusPolicy.StrongFocus if enabled else Qt.FocusPolicy.ClickFocus)
 
     def _monogram(self) -> str:
-        return monogram_text(self._entry.get("title") or "")
+        return self._monogram_value
 
     def _monogram_pixel_size(self, glyphs: int) -> int:
         base = (13 if glyphs == 1 else 11) * max(0.85, min(1.5, text_scale()))
@@ -279,18 +311,9 @@ class ChatDockTile(QAbstractButton):
         return max(8, min(cap, round(base)))
 
     def _fit_font(self, text: str, glyphs: int):
-        target = self._monogram_pixel_size(glyphs)
-        limit = max(4, self._tile_size - 12)
-        size = target
-        font = _monogram_font(size)
-        metrics = QFontMetrics(font)
-        while size > 7 and (
-                metrics.horizontalAdvance(text) > limit
-                or metrics.height() > limit):
-            size -= 1
-            font = _monogram_font(size)
-            metrics = QFontMetrics(font)
-        return font
+        family = ui_font_family() or _preferred_family(UI_FONT)
+        return _fitted_monogram_font(
+            text, int(glyphs), int(self._tile_size), text_scale(), family)
 
     def _dot_kind(self) -> str:
         if self._status_kind == "attention":
@@ -309,10 +332,20 @@ class ChatDockTile(QAbstractButton):
         path.addRoundedRect(rect, radius, radius)
         return path
 
-    @staticmethod
-    def _orbit_segment(track: QPainterPath, phase: float) -> QPainterPath:
+    def _orbit_segment(self, track: QPainterPath, phase: float) -> QPainterPath:
         steps = max(16, int(ORBIT_SAMPLES * ORBIT_ARC_FRACTION))
         segment = QPainterPath()
+        points = self._orbit_points
+        if points:
+            count = len(points)
+            for index in range(steps + 1):
+                percent = (phase + ORBIT_ARC_FRACTION * index / steps) % 1.0
+                point = points[int(percent * count) % count]
+                if index == 0:
+                    segment.moveTo(point)
+                else:
+                    segment.lineTo(point)
+            return segment
         for index in range(steps + 1):
             point = track.pointAtPercent(
                 (phase + ORBIT_ARC_FRACTION * index / steps) % 1.0)
@@ -327,18 +360,34 @@ class ChatDockTile(QAbstractButton):
             ORBIT_TRACK_INSET, ORBIT_TRACK_INSET,
             -ORBIT_TRACK_INSET, -ORBIT_TRACK_INSET)
         track_radius = max(1.0, radius - ORBIT_TRACK_INSET)
-        track = self._rounded_path(track_rect, track_radius)
+        track_key = (
+            track_rect.x(), track_rect.y(),
+            track_rect.width(), track_rect.height(), track_radius)
+        if track_key != self._orbit_track_key:
+            self._orbit_track_key = track_key
+            self._orbit_track = self._rounded_path(track_rect, track_radius)
+            self._orbit_points = [
+                self._orbit_track.pointAtPercent(index / 256.0)
+                for index in range(256)
+            ]
+        track = self._orbit_track
         painter.setBrush(Qt.BrushStyle.NoBrush)
+        accent = QColor(color("accent"))
         if active:
-            track_color = QColor(color("accent"))
-            track_color.setAlpha(120)
+            track_color = QColor(accent)
+            track_color.setAlpha(150)
             painter.setPen(QPen(track_color, 1.0))
         else:
             painter.setPen(QPen(QColor(color("border")), 1.0))
         painter.drawPath(track)
         arc = self._orbit_segment(track, self._busy_phase)
-        for width, alpha in ((6.5, 20), (4.2, 48), (2.0, 235)):
-            glow = QColor(color("accent"))
+        layers = (
+            ((9.0, 72), (5.6, 140), (2.4, 255))
+            if active else
+            ((6.5, 20), (4.2, 48), (2.0, 235))
+        )
+        for width, alpha in layers:
+            glow = QColor(accent)
             glow.setAlpha(alpha)
             painter.setPen(QPen(
                 glow, width, Qt.PenStyle.SolidLine,

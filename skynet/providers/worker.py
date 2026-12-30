@@ -483,7 +483,9 @@ class APIWorker(QRunnable):
                 self._approval_condition.notify_all()
 
     def _emit_protocol(self):
-        self.signals.protocol_update.emit(self.request_id, deepcopy(self.turn_messages))
+        # Messages appended to ``turn_messages`` are never mutated in place, so
+        # a list snapshot avoids deep-copying the growing transcript per round.
+        self.signals.protocol_update.emit(self.request_id, list(self.turn_messages))
 
     def _emit_step(self, phase, started=None):
         data = {'phase': phase}
@@ -587,7 +589,7 @@ class APIWorker(QRunnable):
         round_metrics = {}
         completed = False
         try:
-            with self._stream_response(request) as response:
+            with self._stream_response(request, payload=body) as response:
                 for event in iter_ndjson(response):
                     if not isinstance(event, dict):
                         continue
@@ -635,7 +637,7 @@ class APIWorker(QRunnable):
         round_usage = {}
         completed = False
         try:
-            with self._stream_response(request) as response:
+            with self._stream_response(request, payload=body) as response:
                 for payload in iter_sse(response):
                     if payload == "[DONE]":
                         completed = True
@@ -841,22 +843,24 @@ class APIWorker(QRunnable):
                 self._connection = None
 
     @contextmanager
-    def _stream_response(self, request):
+    def _stream_response(self, request, *, payload=None):
         if self.mode == 'chat' and request.data:
-            payload = json.loads(request.data)
-            if isinstance(payload.get('messages'), list):
+            if payload is None:
+                payload = json.loads(request.data)
+            if isinstance(payload, dict) and isinstance(payload.get('messages'), list):
                 self.signals.request_context.emit(self.request_id, {
                     'source': 'request_payload', 'request_id': self.request_id,
                     'provider': self.profile.get('provider', ''), 'model': payload.get('model', self.model),
                     'captured_at': time.time(),
-                    'tools': deepcopy(payload.get('tools') or []),
-                    'system_messages': deepcopy([message for message in payload['messages']
-                                                  if message.get('role') in ('system', 'developer')]),
+                    'tools': list(payload.get('tools') or []),
+                    'system_messages': [message for message in payload['messages']
+                                        if message.get('role') in ('system', 'developer')],
                 })
         try:
             response = self._open(request)
         except RuntimeError as exc:
-            payload = json.loads(request.data) if request.data else {}
+            if not isinstance(payload, dict):
+                payload = json.loads(request.data) if request.data else {}
             detail = str(exc).lower()
             if ("stream_options" not in payload or "stream_options" not in detail
                     or not any(code in detail for code in ("http 400", "http 422"))):

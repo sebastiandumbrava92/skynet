@@ -36,9 +36,38 @@ class HistoryItemDelegate(QStyledItemDelegate):
         self.flat = flat
         self.search_query = ''
         self._spinner_phase = 0
+        self._active_status = None
+        self._bound_model = None
         self._spinner_timer = QTimer(self)
         self._spinner_timer.setInterval(80)
         self._spinner_timer.timeout.connect(self._advance_spinner)
+
+    def _bind_model(self):
+        parent = self.parent()
+        model = parent.model() if parent is not None and hasattr(parent, "model") else None
+        if model is self._bound_model:
+            return model
+        old = self._bound_model
+        self._bound_model = model
+        self._active_status = None
+        if old is not None:
+            for signal in ("dataChanged", "modelReset", "rowsInserted",
+                           "rowsRemoved", "layoutChanged"):
+                try:
+                    getattr(old, signal).disconnect(self._model_changed)
+                except (AttributeError, RuntimeError, TypeError):
+                    pass
+        if model is not None:
+            for signal in ("dataChanged", "modelReset", "rowsInserted",
+                           "rowsRemoved", "layoutChanged"):
+                try:
+                    getattr(model, signal).connect(self._model_changed)
+                except (AttributeError, RuntimeError, TypeError):
+                    pass
+        return model
+
+    def _model_changed(self, *_args):
+        self._active_status = None
 
     def set_search_query(self, query):
         self.search_query = str(query or '').strip()
@@ -46,12 +75,14 @@ class HistoryItemDelegate(QStyledItemDelegate):
             self.parent().viewport().update()
 
     def _has_active_status(self):
-        parent = self.parent()
-        model = parent.model() if parent is not None and hasattr(parent, "model") else None
+        model = self._bind_model()
         if model is None:
             return False
-        return any(bool(model.index(row, 0).data(HISTORY_STATUS_ROLE))
-                   for row in range(model.rowCount()))
+        if self._active_status is None:
+            self._active_status = any(
+                bool(model.index(row, 0).data(HISTORY_STATUS_ROLE))
+                for row in range(model.rowCount()))
+        return self._active_status
 
     def _advance_spinner(self):
         if not self._has_active_status():

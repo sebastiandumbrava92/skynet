@@ -1,6 +1,5 @@
 """Extracted page and feature behavior for Skynet: WorkspaceMixin."""
 
-import json
 from math import ceil
 from pathlib import Path
 
@@ -365,6 +364,35 @@ class WorkspaceFeature:
     def _message_char_count(message):
         return message_character_count(message)
 
+    @staticmethod
+    def _json_encoded_length(value):
+        """Estimate JSON-encoded character length without allocating serialized strings."""
+        stack = [value]
+        total = 0
+        while stack:
+            item = stack.pop()
+            if isinstance(item, str):
+                total += len(item) + 2
+            elif isinstance(item, dict):
+                count = len(item)
+                total += 2 + (3 * count - 1 if count else 0)
+                for key, val in item.items():
+                    total += len(key) + 2 if isinstance(key, str) else len(str(key)) + 2
+                    stack.append(val)
+            elif isinstance(item, (list, tuple)):
+                count = len(item)
+                total += 2 + (count - 1 if count else 0)
+                stack.extend(item)
+            elif item is None:
+                total += 4
+            elif isinstance(item, bool):
+                total += 4 if item else 5
+            elif isinstance(item, (int, float)):
+                total += len(str(item))
+            else:
+                total += len(str(item)) + 2
+        return total
+
     def _estimate_chat_context(self, chat, fast=False):
         """Approximate prompt tokens without requiring a model-specific tokenizer."""
         if fast:
@@ -379,7 +407,7 @@ class WorkspaceFeature:
         else:
             messages = self.messages_for_request(chat)
         with perf_span("context.estimate", messages=len(messages), fast=fast):
-            character_count = sum(len(json.dumps(message, ensure_ascii=False)) for message in messages)
+            character_count = sum(self._json_encoded_length(message) for message in messages)
         return ceil(character_count / 4) + 4 * len(messages)
 
     @staticmethod

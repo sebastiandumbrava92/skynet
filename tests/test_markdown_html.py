@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from skynet.ui.shared.widgets.markdown import (
     MarkdownView,
+    ResponseView,
     escape_raw_html,
+    markdown_parts,
     normalize_strong_emphasis,
 )
 from skynet.ui.shared.widgets.math_render import MATH_SCHEME
@@ -63,6 +65,26 @@ def test_markdown_view_keeps_prose_after_placeholder(qtbot):
     assert '"Verifies · <shell>"' in plain
     assert '"Verified by · <edit>"' in plain
     assert plain.rstrip().endswith("again presenting the edit as the verifier.")
+
+
+def test_response_view_incremental_parts_match_full_parse(qtbot):
+    view = ResponseView(MarkdownView)
+    qtbot.addWidget(view)
+    view.set_streaming(True)
+    text = ""
+    chunks = [
+        "intro\n\n", "```py\n", "print(", "1)", "\n", "``", "`\n\n",
+        "tail prose\n",
+    ]
+    for chunk in chunks:
+        text += chunk
+        view.set_markdown(text)
+    view.set_streaming(False)
+
+    parsed = view._parsed_parts
+    assert [(kind, language, value, closed)
+            for kind, language, value, closed in parsed] == markdown_parts(text)
+    assert view.text() == text
 
 
 def test_trims_spaces_inside_strong_emphasis():

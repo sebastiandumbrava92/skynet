@@ -246,41 +246,67 @@ class FileTextView(QPlainTextEdit):
         self._syntax_tokens = tokens
         self._apply_syntax()
 
+    @staticmethod
+    def _syntax_format(entry):
+        if not entry:
+            return None
+        char_format = QTextCharFormat()
+        changed = False
+        if entry.get('color'):
+            char_format.setForeground(QColor(f"#{entry['color']}"))
+            changed = True
+        if entry.get('bold'):
+            char_format.setFontWeight(QFont.Weight.Bold)
+            changed = True
+        if entry.get('italic'):
+            char_format.setFontItalic(True)
+            changed = True
+        if entry.get('underline'):
+            char_format.setFontUnderline(True)
+            changed = True
+        return char_format if changed else None
+
     def _apply_syntax(self):
         if not self._syntax_tokens:
             return
         style = syntax_style()
         cursor = QTextCursor(self.document())
+        formats = {}
         cursor.beginEditBlock()
         try:
             cursor.select(QTextCursor.SelectionType.Document)
             cursor.setCharFormat(QTextCharFormat())
+            span_start = span_end = None
+            span_format = None
+
+            def flush_span():
+                nonlocal span_start, span_end, span_format
+                if span_format is not None:
+                    cursor.setPosition(span_start)
+                    cursor.setPosition(
+                        span_end, QTextCursor.MoveMode.KeepAnchor)
+                    cursor.mergeCharFormat(span_format)
+                span_start = span_end = span_format = None
+
             for start, length, ttype in self._syntax_tokens:
                 if ttype in Token.Text:
+                    flush_span()
                     continue
-                entry = style.style_for_token(ttype)
-                if not entry:
+                if ttype not in formats:
+                    formats[ttype] = self._syntax_format(
+                        style.style_for_token(ttype))
+                char_format = formats[ttype]
+                if char_format is None:
+                    flush_span()
                     continue
-                char_format = QTextCharFormat()
-                changed = False
-                if entry.get('color'):
-                    char_format.setForeground(QColor(f"#{entry['color']}"))
-                    changed = True
-                if entry.get('bold'):
-                    char_format.setFontWeight(QFont.Weight.Bold)
-                    changed = True
-                if entry.get('italic'):
-                    char_format.setFontItalic(True)
-                    changed = True
-                if entry.get('underline'):
-                    char_format.setFontUnderline(True)
-                    changed = True
-                if not changed:
+                end = start + length
+                if (span_format is not None and span_format is char_format
+                        and span_end == start):
+                    span_end = end
                     continue
-                cursor.setPosition(start)
-                cursor.setPosition(
-                    start + length, QTextCursor.MoveMode.KeepAnchor)
-                cursor.mergeCharFormat(char_format)
+                flush_span()
+                span_start, span_end, span_format = start, end, char_format
+            flush_span()
         finally:
             cursor.endEditBlock()
 

@@ -820,6 +820,8 @@ class _ActivationField:
         "anchor_y",
         "max_distance",
         "node_dists",
+        "np_junction_dists",
+        "np_segment_dists",
         "segment_dists",
         "source_x",
         "source_y",
@@ -842,6 +844,8 @@ class _ActivationField:
         self.anchor_offset = anchor_offset
         self.segment_dists = segment_dists
         self.node_dists = node_dists
+        self.np_segment_dists = None
+        self.np_junction_dists = None
         self.max_distance = max(
             1.0,
             max(segment_dists, default=0.0),
@@ -1503,6 +1507,30 @@ def _draw_glint(painter, unit, x, y, radius, alpha, kind, rot,
     painter.setOpacity(previous)
 
 
+_CV2 = None
+_CV2_CHECKED = False
+
+
+def _get_cv2():
+    """Return OpenCV when installed for the per-frame fisheye resample."""
+    global _CV2, _CV2_CHECKED
+    if not _CV2_CHECKED:
+        _CV2_CHECKED = True
+        try:
+            import cv2 as cv2_module
+        except (ImportError, OSError):  # pragma: no cover - optional dependency
+            cv2_module = None
+        if cv2_module is not None:
+            # Tiny per-frame remaps are cheaper and use less total CPU on one
+            # thread than spinning up OpenCV's worker pool.
+            try:
+                cv2_module.setNumThreads(1)
+            except AttributeError:
+                pass
+        _CV2 = cv2_module
+    return _CV2
+
+
 def _fisheye_overscale(distortion):
     """Return a containment scale for contracting (pincushion) distortion."""
     if distortion >= 0.0:
@@ -1570,6 +1598,19 @@ def _warp_fisheye_qimage(source, distortion, grid_cache=None):
         scale = 1.0 - strength * falloff
         sx = dx * scale + half_x
         sy = dy * scale + half_y
+        cv2 = _get_cv2()
+        if cv2 is not None:
+            # Native remap avoids the large temporary float arrays the numpy
+            # bilinear path allocates on every animation frame.
+            cv2.remap(
+                source_bytes,
+                np.ascontiguousarray(sx, dtype=np.float32),
+                np.ascontiguousarray(sy, dtype=np.float32),
+                cv2.INTER_LINEAR,
+                dst=target_bytes,
+                borderMode=cv2.BORDER_REPLICATE,
+            )
+            return target
         if min(width, height) <= 128:
             # Bilinear sampling keeps the 24px sidebar mark crisp; large marks
             # use the cheaper nearest lookup to stay within the frame budget.
@@ -2548,13 +2589,76 @@ class BrainMarkSurface(QWidget):
                 0.5 if subtle else 1.0)
         return max(0.0, min(1.0, alpha))
 
+    @staticmethod
+    def _field_numpy_arrays(field, np):
+        """Cache numpy distance vectors for one activation source field."""
+        if field.np_segment_dists is None:
+            field.np_segment_dists = np.asarray(
+                field.segment_dists, dtype=np.float64)
+            field.np_junction_dists = np.asarray(
+                [field.node_dists[node.id]
+                 for node in _ACTIVATION_NETWORK.junctions],
+                dtype=np.float64)
+        return field.np_segment_dists, field.np_junction_dists
+
+    @classmethod
+    def _accumulate_cascade_numpy(
+            cls, field, fronts, segment_totals, node_totals, np):
+        """Add one wave's fronts to the vectorized segment/node totals."""
+        segment_dists, node_dists = cls._field_numpy_arrays(field, np)
+        for (front, sigma, trail, lead_sigma, lead_cut,
+             trail_cut, weight) in fronts:
+            delta = segment_dists - front
+            active = (delta <= lead_cut) & (delta >= -trail_cut)
+            if not active.any():
+                continue
+            d = delta[active]
+            values = np.where(
+                d >= 0.0,
+                np.exp(-0.5 * (d * d) / (lead_sigma * lead_sigma)),
+                np.maximum(
+                    np.exp(-0.5 * (d * d) / (sigma * sigma)),
+                    0.68 * np.exp(d / trail)),
+            )
+            segment_totals[active] += values * weight
+        if node_totals is None:
+            return
+        for (front, _sigma, trail, lead_sigma, lead_cut,
+             trail_cut, weight) in fronts:
+            delta = node_dists - front
+            active = (delta <= lead_cut) & (delta >= -trail_cut)
+            if not active.any():
+                continue
+            d = delta[active]
+            spark = np.exp(
+                -0.5 * (d * d) / (lead_sigma * lead_sigma * 0.64))
+            if (d < 0.0).any():
+                spark = np.maximum(
+                    spark,
+                    np.where(
+                        d < 0.0,
+                        0.40 * np.exp(d / trail),
+                        spark))
+            node_totals[active] += spark * weight
+
     def _cascade_intensities(self, waves, act_norm, unit):
         """Accumulate per-segment and per-junction cascade brightness."""
         segments = _ACTIVATION_NETWORK.segments
         junctions = _ACTIVATION_NETWORK.junctions
-        intensity = [0.0] * len(segments)
-        node_intensity = [0.0] * len(junctions)
         show_nodes = self._paint_size() >= _DETAIL_MIN_MARK_PX
+        try:
+            import numpy as np
+        except ImportError:
+            np = None
+        segment_totals = (
+            np.zeros(len(segments), dtype=np.float64) if np is not None else None)
+        node_totals = (
+            np.zeros(len(junctions), dtype=np.float64)
+            if np is not None and show_nodes else None)
+        intensity = None if np is not None else [0.0] * len(segments)
+        node_intensity = (
+            None if np is not None or not show_nodes
+            else [0.0] * len(junctions))
         min_sigma = 0.90 / max(unit, 1e-6)
         min_trail = 1.6 / max(unit, 1e-6)
         for wave in waves:
@@ -2635,6 +2739,11 @@ class BrainMarkSurface(QWidget):
             if not fronts:
                 continue
 
+            if np is not None:
+                self._accumulate_cascade_numpy(
+                    field, fronts, segment_totals, node_totals, np)
+                continue
+
             for index, distance in enumerate(field.segment_dists):
                 total = 0.0
                 for (front, sigma, trail, lead_sigma, lead_cut,
@@ -2675,7 +2784,11 @@ class BrainMarkSurface(QWidget):
                     total += spark * weight
                 if total > 0.0:
                     node_intensity[index] += total
-        return intensity, node_intensity, show_nodes
+        if np is not None:
+            return segment_totals.tolist(), (
+                node_totals.tolist() if node_totals is not None else []
+            ), show_nodes
+        return intensity, node_intensity or [], show_nodes
 
     @staticmethod
     def _cascade_paths(segments, intensity, base_alpha):

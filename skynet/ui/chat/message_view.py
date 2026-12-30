@@ -84,18 +84,26 @@ class MessageContextMenuRouter(QObject):
     def install(self):
         self._install(self.frame)
 
-    def _install(self, widget):
+    def _install_one(self, widget):
         if _context_menu_target(widget) is None:
             return
-        widget.installEventFilter(self)
+        if getattr(widget, "_ctx_menu_router", None) is not self:
+            widget.installEventFilter(self)
+            widget._ctx_menu_router = self
         if isinstance(widget, QAbstractScrollArea):
             # Scroll areas handle context menus through their viewport, and
             # that forward bypasses event filters on the scroll area itself.
             viewport = widget.viewport()
-            if viewport is not None and _context_menu_target(viewport) is not None:
+            if (viewport is not None
+                    and getattr(viewport, "_ctx_menu_router", None) is not self
+                    and _context_menu_target(viewport) is not None):
                 viewport.installEventFilter(self)
+                viewport._ctx_menu_router = self
+
+    def _install(self, widget):
+        self._install_one(widget)
         for child in widget.findChildren(QWidget):
-            self._install(child)
+            self._install_one(child)
 
     def eventFilter(self, watched, event):
         if event.type() in (QEvent.Type.ChildAdded, QEvent.Type.ChildPolished):
@@ -731,10 +739,9 @@ class MessageViewFeature:
         final_text = final_message_text(message)[0]
         previous_text = content.text()
         # Deliver completion-only text through the live reveal path. Stopping
-        # streaming flushes the newest buffered text before finalizing code.
+        # streaming flushes the newest buffered text with final rendering.
         content.set_markdown(final_text)
         content.set_streaming(False)
-        content.set_markdown(final_text)
         trace = getattr(frame, "_live_trace", None)
         steps = surface.message_execution_steps(message)
         if trace is not None:

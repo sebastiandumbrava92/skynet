@@ -275,8 +275,11 @@ class InspectorWindow(QDialog):
         shell tasks.  Forwarding through the window prevents one tab from
         showing stale output after a task refresh or an output page load.
         """
-        self._server_tasks = [
+        normalized = [
             task for task in tasks or [] if isinstance(task, dict)]
+        if normalized == self._server_tasks:
+            return
+        self._server_tasks = normalized
         self.activity.set_server_tasks(self._server_tasks)
         self.shell.set_server_tasks(self._server_tasks)
 

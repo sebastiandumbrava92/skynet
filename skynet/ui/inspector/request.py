@@ -34,6 +34,13 @@ class RequestView(QWidget):
         self.actions = HostPageActions(host)
         self.chat = {}
         self._state = {"messages": [], "tools": None, "snapshot": None}
+        self._tools_text_source = None
+        self._tools_text_cache = ""
+        self._details_source = None
+        self._details_text_cache = ""
+        self._comparison_key = None
+        self._comparison_cache = ""
+        self._comparison_refs = ()
         self._server_context = None
         self._server_busy = False
         self._server_error = ""
@@ -206,9 +213,12 @@ class RequestView(QWidget):
         self.server_button.setEnabled(not self._server_busy)
 
     def _load_turns(self):
-        previous = self.turns.currentData()
         chat_id = self.chat.get("id", "")
-        self._turns = self.actions.inspector_request_turns(chat_id) if chat_id else []
+        turns = self.actions.inspector_request_turns(chat_id) if chat_id else []
+        if turns == self._turns:
+            return
+        previous = self.turns.currentData()
+        self._turns = turns
         self.turns.blockSignals(True)
         self.turns.clear()
         for turn in self._turns:
@@ -376,29 +386,43 @@ class RequestView(QWidget):
                 "No outgoing request snapshot is available. Use the preview to see "
                 "what the next message will include.")
             self.turns.setVisible(bool(self._turns))
+        previous_messages = self._state.get("messages")
+        messages_same = messages == previous_messages
         self._state["messages"] = messages
         self._state["tools"] = tools if isinstance(tools, list) else None
         self._state["snapshot"] = snapshot
-        tool_text = (json.dumps(tools, ensure_ascii=False, indent=2)
-                     if isinstance(tools, list) else "")
+        if tools is self._tools_text_source:
+            tool_text = self._tools_text_cache
+        else:
+            tool_text = (json.dumps(tools, ensure_ascii=False, indent=2)
+                         if isinstance(tools, list) else "")
+            self._tools_text_source = tools
+            self._tools_text_cache = tool_text
         if self.tools.toPlainText() != tool_text:
             self.tools.setPlainText(tool_text)
         self.inputs.setTabText(1, f"Tools ({len(tools)})" if isinstance(tools, list) else "Tools")
         self.inputs.setTabEnabled(1, isinstance(tools, list))
-        self.prompt.blockSignals(True)
-        self.prompt.clear()
-        for index, message in enumerate(messages):
-            self.prompt.addItem(f"{message.get('role', 'system').title()} message {index + 1}")
-        if messages:
-            self.prompt.setCurrentIndex(
-                self._prompt_index(messages, prompt_role, prompt_ordinal))
-        else:
-            self.prompt.setCurrentIndex(-1)
-        self.prompt.blockSignals(False)
+        if not messages_same:
+            self.prompt.blockSignals(True)
+            self.prompt.clear()
+            for index, message in enumerate(messages):
+                self.prompt.addItem(
+                    f"{message.get('role', 'system').title()} message {index + 1}")
+            if messages:
+                self.prompt.setCurrentIndex(
+                    self._prompt_index(messages, prompt_role, prompt_ordinal))
+            else:
+                self.prompt.setCurrentIndex(-1)
+            self.prompt.blockSignals(False)
         self._show_prompt()
         details = snapshot if isinstance(snapshot, dict) else {}
-        details_text = json.dumps(
-            self.actions.redact(details), ensure_ascii=False, indent=2)
+        if details is self._details_source:
+            details_text = self._details_text_cache
+        else:
+            details_text = json.dumps(
+                self.actions.redact(details), ensure_ascii=False, indent=2)
+            self._details_source = details
+            self._details_text_cache = details_text
         if self.details.toPlainText() != details_text:
             self.details.setPlainText(details_text)
         turn = self._selected_turn()
@@ -479,22 +503,34 @@ class RequestView(QWidget):
             return
         payload = self._comparison_payload(snapshot)
         if payload is None:
+            key = None
             text = (
                 "Comparison is unavailable for this source or turn. Select a "
                 "captured request turn with an earlier captured turn.")
         else:
-            previous_text = self._comparison_sections(payload["previous"])
-            current_text = self._comparison_sections(payload["current"])
-            diff = list(difflib.unified_diff(
-                previous_text.splitlines(),
-                current_text.splitlines(),
-                fromfile=payload["previous_label"] or "Previous turn",
-                tofile=payload["current_label"] or "Current turn",
-                lineterm="",
-            ))
-            text = "\n".join(diff) if diff else (
-                "No differences in the system prompt, tools, or request "
-                "details compared with the previous captured turn.")
+            key = (
+                id(payload["current"]), id(payload["previous"]),
+                payload["current_label"], payload["previous_label"],
+            )
+            if key == self._comparison_key:
+                text = self._comparison_cache
+            else:
+                previous_text = self._comparison_sections(payload["previous"])
+                current_text = self._comparison_sections(payload["current"])
+                diff = list(difflib.unified_diff(
+                    previous_text.splitlines(),
+                    current_text.splitlines(),
+                    fromfile=payload["previous_label"] or "Previous turn",
+                    tofile=payload["current_label"] or "Current turn",
+                    lineterm="",
+                ))
+                text = "\n".join(diff) if diff else (
+                    "No differences in the system prompt, tools, or request "
+                    "details compared with the previous captured turn.")
+                self._comparison_key = key
+                self._comparison_cache = text
+                self._comparison_refs = (
+                    payload["current"], payload["previous"])
         index = self.inputs.indexOf(self.compare_diff)
         if index < 0:
             self.inputs.addTab(self.compare_diff, "Changes")

@@ -8,6 +8,10 @@ from __future__ import annotations
 # cells are already measured for the delta; passing them through is cheaper
 # than losing reveal continuity on long output.
 _REBUILD_CELL_LIMIT = 20_000
+# Recomputing every glyph rectangle on every streamed delta is quadratic in
+# the response length. Keep the reveal's geometry window bounded to the recent
+# tail; when text outgrows the window, start a fresh overlay on the new delta.
+_REVEAL_WINDOW_CHARS = 600
 
 
 class ChatRevealAdapter:
@@ -29,6 +33,39 @@ class ChatRevealAdapter:
     def mount(self, widget, token):
         if self.motion is not None:
             self.motion.mount(widget, token)
+
+    def _window_cells(self, markdown_view, token, *, rewritten=False):
+        """Return full cell geometry for the active trailing reveal window."""
+        plain = getattr(markdown_view, "_cached_plain", "") or ""
+        append_start = getattr(
+            markdown_view, "_append_plain_start", len(plain))
+        window_start = getattr(markdown_view, "_reveal_window_start", 0)
+        reset = (
+            rewritten
+            or window_start < 0
+            or window_start > len(plain)
+            or len(plain) - window_start > _REVEAL_WINDOW_CHARS
+        )
+        if reset:
+            # Start a fresh overlay at the new tail instead of re-measuring
+            # and re-capturing an ever-growing document.
+            candidate = max(0, min(len(plain), append_start))
+            if len(plain) - candidate > _REVEAL_WINDOW_CHARS:
+                markdown_view._reveal_window_start = len(plain)
+                return None
+            if window_start or rewritten:
+                try:
+                    self.motion.cancel(token)
+                except RuntimeError:
+                    pass
+            window_start = candidate
+        markdown_view._reveal_window_start = window_start
+        if len(plain) - window_start > _REVEAL_WINDOW_CHARS:
+            return None
+        full_cells = markdown_view.cells_from_plain(window_start)
+        return (full_cells
+                if full_cells is not None
+                and len(full_cells) <= _REBUILD_CELL_LIMIT else None)
 
     def append(self, view, token, old_text, new_text, markdown_view=None):
         if self.motion is None:
@@ -64,11 +101,8 @@ class ChatRevealAdapter:
             if not cells:
                 return
         if markdown_view is not None:
-            from skynet.ui.shared.widgets.text_regions import text_document_cells
-            full_cells = text_document_cells(markdown_view)
-            all_cells = (full_cells
-                         if full_cells is not None
-                         and len(full_cells) <= _REBUILD_CELL_LIMIT else None)
+            all_cells = self._window_cells(
+                markdown_view, token, rewritten=rewritten)
         try:
             self.motion.append(
                 target, token, region=region, cells=cells,

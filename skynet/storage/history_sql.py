@@ -288,3 +288,71 @@ UPDATE conversations SET
     message_models = ?
 WHERE id = ?
 """
+
+_FTS_SCHEMA_STATEMENTS = (
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS conversation_search_fts USING fts5(
+        search_text,
+        search_user,
+        search_assistant,
+        search_thinking,
+        search_tools,
+        search_files,
+        search_meta,
+        content='conversations',
+        content_rowid='rowid',
+        tokenize='trigram'
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS conversations_fts_ai
+    AFTER INSERT ON conversations BEGIN
+        INSERT INTO conversation_search_fts(
+            rowid, search_text, search_user, search_assistant,
+            search_thinking, search_tools, search_files, search_meta
+        ) VALUES (
+            new.rowid, new.search_text, new.search_user, new.search_assistant,
+            new.search_thinking, new.search_tools, new.search_files, new.search_meta
+        );
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS conversations_fts_ad
+    AFTER DELETE ON conversations BEGIN
+        INSERT INTO conversation_search_fts(
+            conversation_search_fts, rowid, search_text, search_user,
+            search_assistant, search_thinking, search_tools, search_files, search_meta
+        ) VALUES (
+            'delete', old.rowid, old.search_text, old.search_user,
+            old.search_assistant, old.search_thinking, old.search_tools,
+            old.search_files, old.search_meta
+        );
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS conversations_fts_au
+    AFTER UPDATE OF search_text, search_user, search_assistant,
+        search_thinking, search_tools, search_files, search_meta
+    ON conversations BEGIN
+        INSERT INTO conversation_search_fts(
+            conversation_search_fts, rowid, search_text, search_user,
+            search_assistant, search_thinking, search_tools, search_files, search_meta
+        ) VALUES (
+            'delete', old.rowid, old.search_text, old.search_user,
+            old.search_assistant, old.search_thinking, old.search_tools,
+            old.search_files, old.search_meta
+        );
+        INSERT INTO conversation_search_fts(
+            rowid, search_text, search_user, search_assistant,
+            search_thinking, search_tools, search_files, search_meta
+        ) VALUES (
+            new.rowid, new.search_text, new.search_user, new.search_assistant,
+            new.search_thinking, new.search_tools, new.search_files, new.search_meta
+        );
+    END
+    """,
+)
+
+_FTS_REBUILD_SQL = (
+    "INSERT INTO conversation_search_fts(conversation_search_fts) VALUES('rebuild')"
+)

@@ -29,6 +29,7 @@ from skynet.storage.history_schema import (
     recover_database,
 )
 from skynet.storage.history_sql import (
+    _FTS_REBUILD_SQL,
     _MESSAGE_SELECT,
     _SEARCH_FIELD_COLUMNS,
     _SEARCH_SCOPE_UPDATE,
@@ -59,6 +60,33 @@ class HistoryMaintenanceCancelled(Exception):
 def _like_pattern(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+def _fts_phrase(term: str) -> str:
+    return '"' + term.replace('"', '""') + '"'
+
+
+def _fts_match_expression(columns: list[str], terms: list[str], mode: str) -> str | None:
+    """Build an FTS5 trigram MATCH expression when eligible, or None to use LIKE."""
+    if not columns or not terms:
+        return None
+    if mode == "all":
+        eligible = [term for term in terms if len(term) >= 3]
+        if not eligible:
+            return None
+        col_prefix = (
+            f"{columns[0]} : " if len(columns) == 1
+            else "{" + " ".join(columns) + "} : "
+        )
+        return " AND ".join(f"{col_prefix}{_fts_phrase(term)}" for term in eligible)
+    if any(len(term) < 3 for term in terms):
+        return None
+    col_prefix = (
+        f"{columns[0]} : " if len(columns) == 1
+        else "{" + " ".join(columns) + "} : "
+    )
+    joiner = " OR " if mode == "any" else " AND "
+    return joiner.join(f"{col_prefix}{_fts_phrase(term)}" for term in terms)
 
 
 class _CorruptHistory(sqlite3.DatabaseError):
@@ -282,7 +310,8 @@ class HistoryStore:
                         ) from exc
                     if isinstance(message, dict):
                         messages.append(message)
-                compact_chat_for_storage({"messages": messages})
+                # v2 message rows are written already compacted; avoid
+                # rescanning every tool event on each read.
                 return messages
             # A partially migrated row may still carry messages in its payload.
             try:
@@ -344,7 +373,6 @@ class HistoryStore:
                         message = json.loads(message_row["payload"])
                         if isinstance(message, dict):
                             messages.append(message)
-                    compact_chat_for_storage({"messages": messages})
                     return messages
         except (sqlite3.DatabaseError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise StorageError(
@@ -383,7 +411,6 @@ class HistoryStore:
                         message = json.loads(message_row["payload"])
                         if isinstance(message, dict):
                             messages.append(message)
-                    compact_chat_for_storage({"messages": messages})
                     return messages
         except (sqlite3.DatabaseError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise StorageError(
@@ -405,8 +432,9 @@ class HistoryStore:
         if not text:
             return set()
         if fields is None and mode == "phrase":
-            sql = "SELECT id FROM conversations WHERE search_text LIKE ? ESCAPE '\\'"
+            where_sql = "search_text LIKE ? ESCAPE '\\'"
             parameters = [_like_pattern(text)]
+            fts_expr = _fts_match_expression(["search_text"], [text], "phrase")
         else:
             selected = [_SEARCH_FIELD_COLUMNS[key] for key in search_scopes(fields)]
             if not selected:
@@ -422,9 +450,25 @@ class HistoryStore:
                 ) + ")")
                 parameters.extend([_like_pattern(term)] * len(selected))
             joiner = " AND " if mode == "all" else " OR "
-            sql = "SELECT id FROM conversations WHERE " + joiner.join(groups)
+            where_sql = joiner.join(groups)
+            fts_expr = _fts_match_expression(selected, terms, mode)
         try:
-            rows = self.connection().execute(sql, parameters)
+            connection = self.connection()
+            if fts_expr is not None:
+                fts_sql = (
+                    "SELECT id FROM conversations "
+                    "WHERE rowid IN ("
+                    "SELECT rowid FROM conversation_search_fts "
+                    "WHERE conversation_search_fts MATCH ?"
+                    f") AND ({where_sql})"
+                )
+                try:
+                    rows = connection.execute(fts_sql, [fts_expr, *parameters])
+                    return {str(row["id"]) for row in rows}
+                except sqlite3.OperationalError:
+                    pass
+            rows = connection.execute(
+                f"SELECT id FROM conversations WHERE {where_sql}", parameters)
             return {str(row["id"]) for row in rows}
         except (sqlite3.Error, StorageError) as exc:
             log.warning("Could not search conversation index: %s", exc)
@@ -807,6 +851,13 @@ class HistoryStore:
         """
         try:
             connection = self.connection()
+            # Rebuild FTS5 before VACUUM so deleted trigram segments are purged
+            # and VACUUM rewrites clean pages for secure_delete.
+            try:
+                with connection:
+                    connection.execute(_FTS_REBUILD_SQL)
+            except sqlite3.OperationalError:
+                pass
             # Deleted content can remain inside allocated pages even when no
             # whole pages are free. Always rewrite for an explicit erasure.
             connection.execute("VACUUM")

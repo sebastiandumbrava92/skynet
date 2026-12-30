@@ -8,7 +8,6 @@ from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QLabel, QPlainTextEdit, QTextBrowser, QTextEdit
 
 from skynet.chat import is_cancelled_queue_message
-from skynet.domain import Chat, Message
 from skynet.domain.chat_data import (
     message_search_text,
 )
@@ -26,22 +25,77 @@ class ConversationSearchFeature:
     def __init__(self, surface, *, active_chat=None):
         self.surface = surface
         self.active_chat = active_chat if active_chat is not None else (lambda: None)
+        self._search_index_key = None
+        self._search_index_chat = None
+        self._search_index = []
+        self._highlighted_frames = {}
 
     def _clear_search_highlights(self):
-        surface = self.surface
+        if not self._highlighted_frames:
+            return
         chat = self.active_chat() or {}
         messages = chat.get('messages', [])
-        for index, frame in surface.frames.items():
-            frame.setStyleSheet('')
-            for view in [*frame.findChildren(QTextBrowser), *frame.findChildren(QPlainTextEdit)]:
-                view.setExtraSelections([])
-            for view in frame.findChildren(QLabel):
-                if view.objectName() == 'userText' and index < len(messages):
-                    plain = view.property("plainText")
-                    if not isinstance(plain, str):
-                        plain = messages[index].get('content', '')
-                    view.setTextFormat(Qt.TextFormat.PlainText)
-                    view.setText(plain)
+        highlighted = list(self._highlighted_frames.values())
+        self._highlighted_frames.clear()
+        for index, frame in highlighted:
+            try:
+                frame.setStyleSheet('')
+                for view in [*frame.findChildren(QTextBrowser),
+                             *frame.findChildren(QPlainTextEdit)]:
+                    view.setExtraSelections([])
+                for view in frame.findChildren(QLabel):
+                    if view.objectName() == 'userText' and index < len(messages):
+                        plain = view.property("plainText")
+                        if not isinstance(plain, str):
+                            plain = messages[index].get('content', '')
+                        view.setTextFormat(Qt.TextFormat.PlainText)
+                        view.setText(plain)
+            except RuntimeError:
+                continue
+
+    def _message_search_entries(self, raw_chat, messages):
+        """Return cached searchable message entries for the active chat."""
+        last = messages[-1] if len(messages) else None
+        if isinstance(last, dict):
+            last_shape = (
+                id(last), len(last.get('content') or ''),
+                len(last.get('thinking') or ''),
+                len(last.get('tool_events') or []),
+                len(last.get('execution_steps') or []),
+            )
+        else:
+            last_shape = id(last)
+        if isinstance(raw_chat, dict):
+            updated = raw_chat.get('updated')
+            chat_id = raw_chat.get('id')
+            title = raw_chat.get('title')
+            model = raw_chat.get('model')
+        else:
+            updated = getattr(raw_chat, 'updated', None)
+            chat_id = getattr(raw_chat, 'id', None)
+            title = getattr(raw_chat, 'title', None)
+            model = getattr(raw_chat, 'model', None)
+        key = (
+            chat_id, updated, title, model, id(messages), len(messages),
+            last_shape,
+        )
+        if raw_chat is self._search_index_chat and key == self._search_index_key:
+            return self._search_index
+        entries = []
+        for index, message in enumerate(messages):
+            if is_cancelled_queue_message(message):
+                continue
+            text = message_search_text(message)
+            if isinstance(message, dict):
+                role = message.get('role')
+            else:
+                role = getattr(message, 'role', None)
+            entries.append((
+                index, str(role or 'message'), text, text.casefold()))
+        self._search_index_chat = raw_chat
+        self._search_index_key = key
+        self._search_index = entries
+        return entries
 
     def _reset_conversation_search(self):
         surface = self.surface
@@ -53,6 +107,9 @@ class ConversationSearchFeature:
         surface.indices = []
         surface.search_chat_id = None
         surface.count.clear()
+        self._search_index = []
+        self._search_index_key = None
+        self._search_index_chat = None
         self._sync_minimap_search()
 
     def _close_conversation_search(self):
@@ -67,6 +124,9 @@ class ConversationSearchFeature:
         surface.indices = []
         surface.search_chat_id = None
         surface.count.clear()
+        self._search_index = []
+        self._search_index_key = None
+        self._search_index_chat = None
         self._sync_minimap_search()
         surface.composer.setFocus()
 
@@ -81,24 +141,28 @@ class ConversationSearchFeature:
     def _search_conversation(self, *_args):
         surface = self.surface
         raw_chat = self.active_chat()
-        chat = Chat.from_dict(raw_chat) if isinstance(raw_chat, dict) else raw_chat
-        surface.search_chat_id = chat.id if chat else None
+        if isinstance(raw_chat, dict):
+            chat_id = raw_chat.get('id')
+            messages = raw_chat.get('messages') or []
+        else:
+            chat_id = getattr(raw_chat, 'id', None) if raw_chat else None
+            messages = getattr(raw_chat, 'messages', None) or []
+        surface.search_chat_id = chat_id
         query = surface.input.text().casefold()
         self._clear_search_highlights()
         surface.results.blockSignals(True)
         surface.results.clear()
         surface.indices = []
         if query:
-            for index, message in enumerate(chat.messages if chat else []):
-                if is_cancelled_queue_message(message):
-                    continue
-                message = message if isinstance(message, Message) else Message.from_dict(message)
-                text = message_search_text(message)
-                offset = text.casefold().find(query)
+            for index, role, text, folded in self._message_search_entries(
+                    raw_chat, messages):
+                offset = folded.find(query)
                 if offset >= 0:
                     surface.indices.append(index)
-                    snippet = text[max(0, offset - 35):offset + len(query) + 100].replace('\n', ' ')
-                    surface.results.addItem(f'{index + 1} · {message.role or "message"}: {snippet}')
+                    snippet = text[
+                        max(0, offset - 35):offset + len(query) + 100
+                    ].replace('\n', ' ')
+                    surface.results.addItem(f'{index + 1} · {role}: {snippet}')
         surface.results.blockSignals(False)
         surface.count.setText(
             f'{len(surface.indices)} matching messages' if query
@@ -195,6 +259,7 @@ class ConversationSearchFeature:
                 frame.setStyleSheet(
                     'QFrame#userMessage, QFrame#assistantMessage { border: 2px solid '
                     + theme_color('accent') + '; }')
+                self._highlighted_frames[id(frame)] = (index, frame)
                 for view in [*frame.findChildren(QTextBrowser),
                              *frame.findChildren(QPlainTextEdit)]:
                     selections = []

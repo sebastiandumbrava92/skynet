@@ -2,6 +2,7 @@
 import difflib
 import html
 import re
+from functools import lru_cache
 
 from pygments import highlight, lex
 from pygments.formatters import HtmlFormatter
@@ -26,6 +27,7 @@ from skynet.ui.shared.theme import (
 )
 
 
+@lru_cache(maxsize=32)
 def _diff_rows(patch):
     rows = []
     old_line = new_line = 0
@@ -53,7 +55,7 @@ def _diff_rows(patch):
             new_line += 1
         else:
             rows.append(('meta', None, None, line))
-    return rows
+    return tuple(rows)
 
 
 def diff_changed_lines(patch):
@@ -99,6 +101,7 @@ def _line_link(markup, line):
         f'style="color:inherit; text-decoration:none;">{markup}</a>')
 
 
+@lru_cache(maxsize=128)
 def _diff_lexer(path):
     try:
         return get_lexer_for_filename(path or 'diff.txt')
@@ -161,6 +164,7 @@ def _word_map(rows):
     return mapping
 
 
+@lru_cache(maxsize=1024)
 def _token_css(style, ttype):
     """Return the inline CSS for one Pygments token."""
     entry = style.style_for_token(ttype)
@@ -176,6 +180,16 @@ def _token_css(style, ttype):
     if entry.get('underline'):
         parts.append('text-decoration:underline')
     return '; '.join(parts)
+
+
+@lru_cache(maxsize=2048)
+def _highlight_line(text, path, style):
+    """Highlight one unchanged diff line, reusing repeats across renders."""
+    try:
+        formatter = HtmlFormatter(nowrap=True, noclasses=True, style=style)
+        return highlight(text, _diff_lexer(path), formatter).rstrip('\n')
+    except Exception:  # noqa: BLE001 - boundary: surface failure without crashing
+        return html.escape(text)
 
 
 def _highlight_ranges(text, lexer, style, ranges, word_bg):
@@ -234,8 +248,6 @@ def _diff_html(patch, path, word_level=True, line_links=False):
              "white-space:pre;")
     cells = []
     style_obj = syntax_style()
-    formatter = HtmlFormatter(
-        nowrap=True, noclasses=True, style=style_obj)
     word_map = (_word_map(rows)
                 if word_level and len(rows) <= 4000 else {})
     for row_index, (kind, old, new, text) in enumerate(rows):
@@ -270,11 +282,7 @@ def _diff_html(patch, path, word_level=True, line_links=False):
             code = _highlight_ranges(
                 text, lexer, style_obj, word_map[row_index], word_bg)
         else:
-            try:
-                code = highlight(text, lexer, formatter).rstrip('\n')
-            except Exception:  # noqa: BLE001 - boundary: surface failure without crashing
-                # Fall back to escaped text when the lexer rejects the input.
-                code = html.escape(text)
+            code = _highlight_line(text, path, style_obj)
         link = new if line_links else None
         number = _line_link(new if new is not None else '', link)
         code = _line_link(code or '&nbsp;', link)
@@ -303,8 +311,6 @@ def _split_html(patch, path, word_level=True, line_links=False):
                for number, row_index in enumerate(_change_row_indexes(rows))}
     lexer = _diff_lexer(path)
     style_obj = syntax_style()
-    formatter = HtmlFormatter(
-        nowrap=True, noclasses=True, style=style_obj)
     style = (f"margin:0; font-family:'{mono_font_family()}',monospace; "
              "white-space:pre-wrap; word-break:break-word;")
     word_map = (_word_map(rows)
@@ -319,10 +325,7 @@ def _split_html(patch, path, word_level=True, line_links=False):
         if index in word_map and word_bg is not None:
             return _highlight_ranges(
                 text, lexer, style_obj, word_map[index], word_bg)
-        try:
-            return highlight(text, lexer, formatter).rstrip('\n')
-        except Exception:  # noqa: BLE001 - boundary: surface failure without crashing
-            return html.escape(text)
+        return _highlight_line(text, path, style_obj)
 
     def code_cell(line_number, code, background, text_color,
                   sign_color='', sign='', line_link=None, anchor=''):

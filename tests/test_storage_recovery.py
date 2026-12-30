@@ -31,6 +31,31 @@ def test_empty_recovery_removes_the_file(storage_info):
     assert store.load() == {}
 
 
+def test_unchanged_recovery_save_skips_rewrite(storage_info, monkeypatch):
+    from skynet.storage import recovery_store
+
+    writes = []
+    original = recovery_store.atomic_write_json
+    monkeypatch.setattr(
+        recovery_store,
+        "atomic_write_json",
+        lambda path, payload: (writes.append(path), original(path, payload))[1],
+    )
+    store = RecoveryStore(storage_info)
+    payload = {
+        "r1": {
+            "chat_id": "c1",
+            "content": "partial",
+            "model": "llama",
+        },
+    }
+
+    store.save(payload)
+    store.save(payload)
+
+    assert len(writes) == 1
+
+
 def test_oversized_recovery_is_trimmed_before_write(storage_info):
     store = RecoveryStore(storage_info)
     store.save({

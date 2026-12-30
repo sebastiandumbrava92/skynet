@@ -142,13 +142,21 @@ class _ReasoningEditor(QPlainTextEdit):
         """Map UTF-16 document positions into the scrolled plain-text viewport."""
         region = QRegion()
         block = self.document().findBlock(start)
+        clip = self.viewport().rect()
+        offset = self.contentOffset()
         while block.isValid() and block.position() < end:
+            # QPlainTextEdit uses block-local layouts and a scroll offset;
+            # QTextEdit's document coordinates do not apply here.
+            bounds = self.blockBoundingGeometry(block).translated(offset)
+            if bounds.top() > clip.bottom():
+                break
+            if bounds.bottom() < clip.top():
+                block = block.next()
+                continue
             layout = block.layout()
             first = max(0, start - block.position())
             last = min(block.length() - 1, end - block.position())
-            # QPlainTextEdit uses block-local layouts and a scroll offset;
-            # QTextEdit's document coordinates do not apply here.
-            origin = self.blockBoundingGeometry(block).topLeft() + self.contentOffset()
+            origin = bounds.topLeft()
             for index in range(layout.lineCount()):
                 line = layout.lineAt(index)
                 begin = max(first, line.textStart())
@@ -159,7 +167,7 @@ class _ReasoningEditor(QPlainTextEdit):
                     rect = run.boundingRect().translated(origin).toAlignedRect()
                     region |= QRegion(rect.adjusted(-1, -1, 1, 2))
             block = block.next()
-        region &= QRegion(self.viewport().rect())
+        region &= QRegion(clip)
         return region if not region.isEmpty() else None
 
     def append_cells(self, start, end):
@@ -167,11 +175,17 @@ class _ReasoningEditor(QPlainTextEdit):
         cells = []
         block = self.document().findBlock(start)
         clip = self.viewport().rect()
+        offset = self.contentOffset()
         while block.isValid() and block.position() < end:
+            bounds = self.blockBoundingGeometry(block).translated(offset)
+            if bounds.top() > clip.bottom():
+                break
+            if bounds.bottom() < clip.top():
+                block = block.next()
+                continue
             first = max(0, start - block.position())
             last = min(block.length() - 1, end - block.position())
-            origin = self.blockBoundingGeometry(block).topLeft() + self.contentOffset()
-            cells.extend(layout_append_cells(block, first, last, origin, clip))
+            cells.extend(layout_append_cells(block, first, last, bounds.topLeft(), clip))
             block = block.next()
         return cells
 

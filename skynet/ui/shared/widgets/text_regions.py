@@ -101,15 +101,19 @@ def layout_append_cells(block, first, last, origin, clip, flags=None,
         finish = min(last, line.textStart() + line.textLength())
         if finish <= begin:
             continue
+        # Walk the line once: each cursor query is the previous character's
+        # end, so one cursorToX call per glyph replaces two.
+        start_x, _ = line.cursorToX(begin)
         for position in range(begin, finish):
+            end_x, _ = line.cursorToX(position + 1)
             if flags is not None:
                 offset = position - flag_start
                 ch = flags[offset] if 0 <= offset < len(flags) else None
                 if _is_extending(ch):
+                    start_x = end_x
                     continue
-            start_x, _ = line.cursorToX(position)
-            end_x, _ = line.cursorToX(position + 1)
             left, right = sorted((start_x, end_x))
+            start_x = end_x
             if right - left <= 0.01:
                 continue
             cell = QRectF(
@@ -147,24 +151,32 @@ def text_append_cells(view, old_text, new_text):
     return cells
 
 
-def text_document_cells(view):
-    """Return one rectangle per visible character in the whole document.
+def text_document_cells(view, start=0, end=None):
+    """Return one rectangle per visible character in a document range.
 
-    Used when a complete response arrives at once so the entrance can still be
-    sequenced in reading order instead of painting the block as one snapshot.
+    ``start`` and ``end`` are UTF-16 document positions, matching Qt's text
+    cursor indexing. The default range covers the whole document for one-shot
+    entrances; streaming callers bound it to the active reveal window so the
+    geometry pass stays constant-time as a long response grows.
     """
     document = view.document()
     clip = view.viewport().rect()
     cells = []
-    block = document.begin()
-    while block.isValid():
+    block = document.findBlock(max(0, int(start)))
+    limit = None if end is None else max(0, int(end))
+    while block.isValid() and (limit is None or block.position() < limit):
         layout = block.layout()
         if layout is not None and block.length() > 1:
-            origin = document.documentLayout().blockBoundingRect(block).topLeft()
-            origin.setX(origin.x() - view.horizontalScrollBar().value())
-            origin.setY(origin.y() - view.verticalScrollBar().value())
-            cells.extend(layout_append_cells(
-                block, 0, block.length() - 1, origin, clip))
+            first = max(0, int(start) - block.position())
+            last = block.length() - 1
+            if limit is not None:
+                last = min(last, limit - block.position())
+            if last > first:
+                origin = document.documentLayout().blockBoundingRect(block).topLeft()
+                origin.setX(origin.x() - view.horizontalScrollBar().value())
+                origin.setY(origin.y() - view.verticalScrollBar().value())
+                cells.extend(layout_append_cells(
+                    block, first, last, origin, clip))
         block = block.next()
     return cells
 
