@@ -67,9 +67,15 @@ def prepare_approval_reply(card, *, always: bool = False) -> bool:
 def apply_state_style(label_widget, state):
     # Tool state is textual only; status color belongs to the operation output,
     # not to a colored badge around every terminal state.
-    label_widget.setText(str(state or '').replace('_', ' ').title())
+    text = str(state or '').replace('_', ' ').title()
+    tint = color("text_faint")
+    key = (text, str(tint))
+    if getattr(label_widget, "_state_style_key", None) == key:
+        return
+    label_widget._state_style_key = key
+    label_widget.setText(text)
     label_widget.setStyleSheet(
-        f'QLabel {{ background: transparent; color:{color("text_faint")}; '
+        f'QLabel {{ background: transparent; color:{tint}; '
         f'border: none; padding: 0; font-size: 10px; }}')
 
 
@@ -86,6 +92,45 @@ def event_kind(event):
         return kind
     name = event.get('name') if isinstance(event, dict) else ''
     return tool_event_kind(name if isinstance(name, str) else '')
+
+
+def _signature_token(value, depth=0):
+    """Return a cheap, hashable change token for nested event values."""
+    if isinstance(value, dict):
+        if depth >= 3:
+            return ('dict', id(value), len(value))
+        return (
+            'dict', id(value), len(value),
+            tuple(sorted(
+                (str(key), _signature_token(item, depth + 1))
+                for key, item in value.items())),
+        )
+    if isinstance(value, (list, tuple)):
+        if depth >= 3:
+            return (type(value).__name__, id(value), len(value))
+        return (
+            type(value).__name__, id(value), len(value),
+            tuple(_signature_token(item, depth + 1) for item in value),
+        )
+    if isinstance(value, (str, bytes)):
+        return (type(value).__name__, id(value), len(value))
+    if isinstance(value, (int, float, bool, type(None))):
+        return value
+    return (type(value).__name__, id(value))
+
+
+def event_card_signature(event):
+    """Return a change token for one tool event without deep-copying it.
+
+    Tool cards live in a hot refresh loop while a response streams. Comparing
+    this structural identity token lets an unchanged event skip rebuilding its
+    widgets, serializing output, and snapshotting text for motion.
+    """
+    if not isinstance(event, dict):
+        return (id(event),)
+    return tuple(sorted(
+        (str(key), _signature_token(value))
+        for key, value in event.items()))
 
 
 def save_duration(event):

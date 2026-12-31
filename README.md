@@ -122,6 +122,33 @@ On first launch, open **Settings → Providers** to configure an endpoint, then
 choose a model in the composer. To use file and shell tools, select a project
 root from the workspace or settings.
 
+## Python control API
+
+Skynet can be controlled from an external Python script while the desktop app
+is running; the orchestration operations are not exposed to models as agent
+tools. The client uses the local control socket in the active profile
+(`SKYNET_HOME`, `--data-dir`, or `~/.skynet`):
+
+```python
+from skynet import SkynetClient
+
+with SkynetClient() as skynet:          # pass data_dir=... for another profile
+    job = skynet.spawn(title="Audit", prompt="Inspect the parser", label="audit")
+    job.wait(timeout_seconds=120)
+    print(job.result()["reply"])
+```
+
+`SkynetClient` mirrors the orchestration surface: `list_chats`, `read_chat`,
+`result`, `tree`, `statuses`, `open_chat`, `create_chat`, `send_message`,
+`stop_chat`, `wait`, `spawn`, `spawn_many`, and `chat()` for a `ChatHandle`
+with `.read()`, `.send()`, `.wait()`, `.result()`, `.stop()`, `.spawn()`, and
+`.children()`. It also covers discovery (`list_connections`, `list_models`,
+`get_defaults`), chat mutations (`rename_chat`, `set_project`, `set_model`,
+`set_favorite`, `set_archived`, `update_chat`), deletion/compaction, export,
+and pending approval/form resolution. `./install.sh` installs the full manual
+as `~/.skynet/API.md`; `connect()` verifies that the profile's control endpoint
+is reachable before returning a client.
+
 ## Data and privacy
 
 Skynet stores one profile per data directory. The default location is
@@ -143,6 +170,7 @@ exported files before sharing them. See [SECURITY.md](SECURITY.md) for details.
 
 - [Configuration and data](docs/configuration.md)
 - [Architecture](docs/architecture.md)
+- [Python control API](docs/api.md) — also installed as `~/.skynet/API.md` by `./install.sh`
 - [Development](docs/development.md)
 - [Packaging and distribution](docs/distribution.md)
 

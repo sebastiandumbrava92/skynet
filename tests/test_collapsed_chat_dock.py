@@ -15,6 +15,8 @@ from skynet.ui.shared.theme import (
     set_presentation_style,
 )
 from skynet.ui.shared.widgets.chat_dock import (
+    ORBIT_ARC_FRACTION,
+    ORBIT_FOCUS_ARC_FRACTION,
     ChatDock,
     collapsed_tile_size,
     entry_tooltip,
@@ -179,13 +181,14 @@ def test_focus_on_working_tile_keeps_the_orbit_running(
     dock.resize(42, 200)
     dock.set_collapsed(True)
     dock.set_entries([
-        _entry(0, active=True, busy=True, status="Running",
+        _entry(0, active=False, busy=True, status="Running",
                status_kind="active"),
     ], 1)
     dock.show()
     qtbot.wait(20)
     tile = dock.visible_tiles()[0]
     phase = tile._busy_phase
+    assert tile._orbit_arc_fraction() == ORBIT_ARC_FRACTION
     tile.setFocus(Qt.FocusReason.TabFocusReason)
     assert tile.hasFocus()
     assert tile._focus_visible
@@ -193,6 +196,12 @@ def test_focus_on_working_tile_keeps_the_orbit_running(
     assert tile._busy_timer.isActive()
     qtbot.wait(110)
     assert tile._busy_phase != phase
+    # The orbit grows toward the glyph spinner's 255-degree sweep instead of
+    # jumping, then settles at that exact arc length.
+    assert ORBIT_ARC_FRACTION < tile._orbit_arc_fraction() < ORBIT_FOCUS_ARC_FRACTION
+    qtbot.wait(140)
+    assert tile._orbit_arc_fraction() == pytest.approx(ORBIT_FOCUS_ARC_FRACTION)
+    assert ORBIT_FOCUS_ARC_FRACTION == 255 / 360
     assert not tile.grab().isNull()
 
 

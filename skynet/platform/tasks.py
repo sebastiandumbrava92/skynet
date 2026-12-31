@@ -1,8 +1,10 @@
 """Tracked daemon threads for bounded side work.
 
-Provider workers and UI side effects still need a handful of short-lived
-threads. They all go through this module so shutdown can wait for them and the
-raw ``threading.Thread`` constructor stays in one place.
+Provider side effects, tool subprocess readers, and model download helpers all
+go through this module so shutdown can wait for them and the raw
+``threading.Thread`` constructor stays in one place. Long-lived service threads
+whose owner has an explicit stop/flush/join contract can opt out of global
+tracking.
 """
 
 from __future__ import annotations
@@ -25,12 +27,19 @@ def _run(target, args, kwargs):
             _THREADS.discard(threading.current_thread())
 
 
-def spawn(target, *args, name="skynet-task", daemon=True, **kwargs):
-    """Start one tracked daemon thread and return it."""
+def spawn(target, *args, name="skynet-task", daemon=True, track=True,
+          **kwargs):
+    """Start one thread and return it.
+
+    Tracked threads (the default) are joined by :func:`shutdown`. Pass
+    ``track=False`` for long-lived service threads whose owner has an explicit
+    stop/flush/join contract, so global shutdown does not stall on them.
+    """
     thread = threading.Thread(target=_run, args=(target, args, kwargs),
                               name=name, daemon=daemon)
-    with _LOCK:
-        _THREADS.add(thread)
+    if track:
+        with _LOCK:
+            _THREADS.add(thread)
     thread.start()
     return thread
 

@@ -210,6 +210,74 @@ def test_capsule_attachment_previews_follow_capsule_geometry():
     assert "QLabel#contextSummary {\n    border-radius: 9px;\n}" in capsule
 
 
+def test_layered_and_capsule_align_popup_and_settings_card_geometry():
+    colors = theme_colors("graphite")
+    layered = presentation_stylesheet("layered", colors)
+    capsule = presentation_stylesheet("capsule", colors)
+
+    assert "QMenu {\n    border-radius: 12px;\n}" in layered
+    assert (
+        "QFrame#recentsPopup, QFrame#savedPromptsPopup, QFrame#activityPopup,\n"
+        "QFrame#modelPopup {\n    border-radius: 14px;\n}"
+    ) in layered
+    assert "QLineEdit#modelPopupSearch {\n    border-radius: 10px;\n}" in layered
+
+    assert "QMenu {\n    border-radius: 14px;\n}" in capsule
+    assert "QFrame#savedPromptsPopup, QFrame#activityPopup, QFrame#modelPopup," in capsule
+    assert (
+        "QComboBox#chatSelector, QLineEdit#historySearch, QLineEdit#modelPopupSearch {\n"
+        "    border-radius: 12px;\n}"
+    ) in capsule
+    assert "QFrame#settingsSection, QFrame#settingsCard" not in capsule
+    assert "QFrame#card, QFrame#panel, QFrame#settingsCard," in capsule
+
+
+def test_dropdown_stays_opaque_and_context_menu_uses_translucent_window(qtbot):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QMenu
+
+    from skynet.ui.shared.widgets.context_menu import standardize_context_menu
+    from skynet.ui.shared.widgets.selectors import Dropdown
+
+    dropdown = Dropdown()
+    qtbot.addWidget(dropdown)
+    container = dropdown.view().parentWidget()
+    assert container.objectName() == "dropdownPopup"
+    assert not container.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    menu = QMenu()
+    qtbot.addWidget(menu)
+    menu.addAction("Copy")
+    standardize_context_menu(menu)
+    assert menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+
+def test_model_picker_popup_uses_translucent_rounded_surface(qtbot, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog, QFrame
+
+    from skynet.ui.shared.widgets.model_picker import ModelPicker
+
+    picker = ModelPicker()
+    qtbot.addWidget(picker)
+    picker.addItem("gpt-4.1", {"connection_id": "c1", "source": "OpenAI"})
+    picker.show()
+
+    captured = {}
+
+    def fake_exec(dialog):
+        captured["translucent"] = dialog.testAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground)
+        captured["surface"] = dialog.findChild(QFrame, "modelPopup")
+        return int(QDialog.DialogCode.Rejected)
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    picker.showPopup()
+
+    assert captured["translucent"] is True
+    assert captured["surface"] is not None
+
+
 def test_hover_states_use_visible_surface_changes():
     from skynet.ui.shared.theme.qss import _THEME_TEMPLATE
 

@@ -1,5 +1,6 @@
 """Application window: explicit composition of feature objects."""
 
+import logging
 import os
 import time
 from collections import deque
@@ -22,7 +23,7 @@ from skynet.app.feature_factories import (
     init_shell_and_theme,
 )
 from skynet.app.keep_awake import KeepAwakeController
-from skynet.app.task_runner import TaskRunner
+from skynet.app.task_runner import TaskRunner, io_pool_threads
 from skynet.chat.lifecycle import TurnRegistry, TurnStore
 from skynet.chat.queue import QueueController
 from skynet.chat.requests import GenerationController
@@ -50,6 +51,8 @@ from skynet.ui.shared.window_chrome import install_window_chrome
 # Feature methods are called through their owning feature object. The window
 # keeps only explicit delegating methods for names owned by more than one
 # feature; there is no name-based attribute routing.
+
+log = logging.getLogger(__name__)
 
 
 class SkynetWindow(WindowStateAliases, QMainWindow):
@@ -177,8 +180,15 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
 
     def _init_runtime(self):
         self.pending_project_root = self.settings.get("default_project_root", "")
-        self.pool = TaskRunner(self)
-        self.subagent_pool = TaskRunner(self)
+        # These pools are dominated by blocked network and disk work rather
+        # than Python CPU time, so do not inherit Qt's core-count default.
+        thread_limit = io_pool_threads()
+        self.pool = TaskRunner(self, max_threads=thread_limit)
+        self.subagent_pool = TaskRunner(self, max_threads=thread_limit)
+        # Short UI reads (history search, file snapshots, inspector fetches)
+        # need a lane isolated from long-lived chat and subagent streams.
+        self.read_pool = TaskRunner(
+            self, max_threads=io_pool_threads(minimum=4, maximum=12))
         self._closing = False
         self._close_confirmed = False
         self._quit_requested = False
@@ -233,13 +243,19 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
         self._stream_render_timer.timeout.connect(self.chat_runtime_feature.flush_stream_updates)
 
     def _close_orchestration_bridge(self):
+        server = getattr(self, 'control_server', None)
+        if server is not None:
+            server.stop()
+            self.control_server = None
         bridge = getattr(self, 'orchestration_bridge', None)
         if bridge is not None:
             bridge.close()
 
     def _init_orchestration(self):
+        from skynet.chat.control_server import ControlServer
         from skynet.chat.orchestration import Stage
         from skynet.chat.orchestration_bridge import OrchestrationBridge
+        from skynet.storage.paths import resolve_storage
 
         self.stage = Stage(
             chats=self.chats,
@@ -254,9 +270,68 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
             save=lambda: self.product_feature.save(),
             policy=lambda: self.settings.get("agent_tool_policy", {}),
             connections=self.connections,
+            set_model=self._stage_set_model,
+            set_project=self._stage_set_project,
+            rename_chat=self._stage_rename_chat,
+            delete_chat=self._stage_delete_chat,
+            on_chat_updated=self._stage_chat_updated,
+            compact_chat=self._stage_compact_chat,
+            resolve_approval=self._stage_resolve_approval,
+            resolve_form=self._stage_resolve_form,
         )
         self.orchestration_bridge = OrchestrationBridge(self.stage, self)
-        self.chat_runtime_feature.orchestration_bridge = self.orchestration_bridge
+        storage = getattr(self.store, "storage", None)
+        home = storage.home if storage is not None else resolve_storage().home
+        self.control_server = ControlServer(self.orchestration_bridge, home)
+        try:
+            self.control_server.start()
+        except Exception:
+            log.exception("Could not start the Skynet Python control API")
+
+    def _stage_set_model(self, chat_id, connection_id, model):
+        return bool(self.chat_runtime_feature.set_chat_model(
+            chat_id, connection_id, model))
+
+    def _stage_set_project(self, chat_id, project_root):
+        return bool(self.chat_runtime_feature.set_chat_project(
+            chat_id, project_root))
+
+    def _stage_rename_chat(self, chat_id, title):
+        return bool(self.history_feature.rename_chat(chat_id, title))
+
+    def _stage_delete_chat(self, chat_id):
+        if self.conversations.find(chat_id) is None:
+            return False
+        self.history_feature.delete_chats([chat_id], confirm_single=False)
+        return self.conversations.find(chat_id) is None
+
+    def _stage_chat_updated(self, _chat_id):
+        self.recents_feature.render_sidebar_recent()
+        self.product_feature.render_chat_list()
+        self.product_feature.render_dashboard_chats()
+        self.product_feature.update_chat_status()
+
+    def _stage_compact_chat(self, chat_id):
+        return bool(self.chat_runtime_feature.compact_chat_for_chat(chat_id))
+
+    def _stage_resolve_approval(self, chat_id, call_id, allowed, always):
+        request_id, request = self.chat_runtime_feature.request_for_chat(chat_id)
+        if not request_id or request is None:
+            return False
+        if always:
+            self.chat_runtime_feature.always_allow_inline(request_id, call_id)
+        else:
+            self.chat_runtime_feature.resolve_inline_approval(
+                request_id, call_id, bool(allowed))
+        return True
+
+    def _stage_resolve_form(self, chat_id, form_id, answer, dismiss):
+        request_id, request = self.chat_runtime_feature.request_for_chat(chat_id)
+        if not request_id or request is None:
+            return False
+        if dismiss:
+            return bool(self.product_feature.dismiss_form(request_id, form_id))
+        return bool(self.product_feature.submit_form(request_id, form_id, answer))
 
     def _stage_submit_prompt(self, chat_id, text, files, origin, delivery):
         return self.chat_runtime_feature.send_prompt_for_chat(
@@ -275,6 +350,7 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
             return
         self.session_chat_ids.add(chat_id)
         self.recents.mark_active(chat_id)
+        self.recents_feature.render_sidebar_recent()
         self.product_feature.render_chat_list()
         self.product_feature.render_dashboard_chats()
 
@@ -363,6 +439,9 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
 
     def notify_work_changed(self):
         """Schedule a keep-awake sync after the current event-loop turn."""
+        bridge = getattr(self, "orchestration_bridge", None)
+        if bridge is not None:
+            bridge.notify_change()
         if self._closing or self._keep_awake_sync_pending:
             return
         self._keep_awake_sync_pending = True
@@ -593,6 +672,14 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
             # The close was cancelled or deferred; keep the tray reachable.
             self._app_tray.show()
 
+    def _task_pools(self):
+        pools = [self.pool]
+        for extra_pool in (getattr(self, 'subagent_pool', None),
+                           getattr(self, 'read_pool', None)):
+            if extra_pool is not None:
+                pools.append(extra_pool)
+        return pools
+
     def closeEvent(self, event):
         settings_feature = getattr(self, "settings_feature", None)
         cancel_speech_test = getattr(
@@ -649,10 +736,7 @@ class SkynetWindow(WindowStateAliases, QMainWindow):
             event.ignore()
             QTimer.singleShot(100, self.close)
             return
-        pools = [self.pool]
-        subagent_pool = getattr(self, 'subagent_pool', None)
-        if subagent_pool is not None:
-            pools.append(subagent_pool)
+        pools = self._task_pools()
         if any(pool.active_threads() for pool in pools):
             # Reads, inbox submissions, and background subagent followers are
             # best-effort. Give them a short window to finish, then detach the

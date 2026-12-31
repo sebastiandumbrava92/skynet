@@ -13,6 +13,7 @@ from skynet.ui.shared.theme import color, icon
 from skynet.ui.shared.widgets.components import (
     set_expand_icon,
 )
+from skynet.ui.shared.widgets.event_helpers import event_card_signature
 from skynet.ui.shared.widgets.event_widgets import ToolActivity
 from skynet.ui.shared.widgets.scroll_repaint import scroll_repaint_batch
 from skynet.ui.shared.widgets.trace_row_base import PinnedRowMixin
@@ -99,10 +100,11 @@ class ToolStep(PinnedRowMixin, QFrame):
         activity = self._activity
         if activity is None:
             return
-        signature = (self._live, tuple(
-            (id(event), id(event.get('metadata')), id(event.get('output')),
-             event.get('state'), repr(event.get('arguments')))
-            for event in self._events if isinstance(event, dict)))
+        signature = (
+            self._live,
+            tuple(event_card_signature(event)
+                  for event in self._events if isinstance(event, dict)),
+        )
         if signature != self._events_signature:
             self._events_signature = signature
             activity.set_events(self._events, live=self._live)

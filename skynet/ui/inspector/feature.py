@@ -901,26 +901,40 @@ class InspectorFeature:
         target = Path(path)
         temporary = target.with_name(
             f".{target.stem}.{uuid.uuid4().hex}.tmp{target.suffix}")
+
+        def finish(exported, error=None):
+            try:
+                if error is not None:
+                    raise error
+                if not exported:
+                    self.toast.show("There is no graph view to export yet.")
+                    return
+                try:
+                    os.chmod(temporary, 0o600)
+                except OSError:
+                    pass
+                os.replace(temporary, target)
+            except (OSError, ValueError) as exc:
+                self.toast.show(f"Could not export the action graph: {exc}")
+                return
+            finally:
+                try:
+                    if temporary.exists():
+                        temporary.unlink()
+                except OSError:
+                    pass
+            self.toast.show(f"Graph view saved to {path}", timeout=6000)
+
+        export_async = getattr(self.window.graph, "export_image_async", None)
+        if callable(export_async):
+            export_async(str(temporary), finish)
+            return
         try:
             exported = self.window.graph.export_image(str(temporary))
-            if not exported:
-                self.toast.show("There is no graph view to export yet.")
-                return
-            try:
-                os.chmod(temporary, 0o600)
-            except OSError:
-                pass
-            os.replace(temporary, target)
         except (OSError, ValueError) as exc:
-            self.toast.show(f"Could not export the action graph: {exc}")
+            finish(False, exc)
             return
-        finally:
-            try:
-                if temporary.exists():
-                    temporary.unlink()
-            except OSError:
-                pass
-        self.toast.show(f"Graph view saved to {path}", timeout=6000)
+        finish(exported, None)
 
     def _export_report(self):
         chat = self._target_chat()

@@ -2,6 +2,7 @@
 import html
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from pygments import highlight
@@ -112,16 +113,24 @@ def ansi_to_html(text, wrap=False):
     return f'<pre style="{style}">{"".join(pieces) or "&nbsp;"}</pre>'
 
 
-def _code_html(text, path=''):
+@lru_cache(maxsize=32)
+def _code_formatter(style):
+    return HtmlFormatter(nowrap=True, noclasses=True, style=style)
+
+
+@lru_cache(maxsize=128)
+def _path_lexer(path):
     try:
-        lexer = get_lexer_for_filename(path or 'text.txt')
+        return get_lexer_for_filename(path or 'text.txt')
     except ClassNotFound:
-        lexer = TextLexer()
+        return TextLexer()
+
+
+def _code_html(text, path=''):
+    lexer = _path_lexer(path or 'text.txt')
     try:
         body = highlight(
-            text, lexer,
-            HtmlFormatter(nowrap=True, noclasses=True,
-                          style=syntax_style())).rstrip('\n')
+            text, lexer, _code_formatter(syntax_style())).rstrip('\n')
     except Exception:  # noqa: BLE001 - boundary: surface failure without crashing
         # Fall back to escaped text when the lexer rejects the input.
         body = html.escape(text)
@@ -220,6 +229,7 @@ class ShellEventCard(QFrame):
         self.setObjectName('eventCard')
         self._event = {}
         self._output = None
+        self._copy_source = ''
         self._copy_text = ''
         self._command_text = ''
         self._setting_checked = False
@@ -364,7 +374,9 @@ class ShellEventCard(QFrame):
         self.copy_command.flash()
 
     def _copy_output_text(self):
-        QApplication.clipboard().setText(self._copy_text)
+        if self._copy_text is None:
+            self._copy_text = strip_ansi(self._copy_source or '')
+        QApplication.clipboard().setText(self._copy_text or '')
         self.copy_output.flash()
 
     def _update_earlier_lines(self, *_args):
@@ -454,7 +466,9 @@ class ShellEventCard(QFrame):
             self.exit_status.setText(f'exit {exit_code}')
         else:
             self.exit_status.setText('')
-        self._copy_text = strip_ansi(output) if output else ''
+        if output != self._copy_source or self._copy_text is None:
+            self._copy_source = output
+            self._copy_text = None
         self.copy_output.setEnabled(bool(output))
         if self.toggle.isChecked() and output != self._output:
             was_at_bottom = True
@@ -505,6 +519,7 @@ class OutputEventCard(QFrame):
         self.detail_word = 'content' if kind == 'read' else ('results' if kind == 'search' else 'files')
         self._content = None
         self._event = {}
+        self._copy_source = ''
         self._copy_text = ''
         self._open_path = None
         self._setting_checked = False
@@ -604,7 +619,14 @@ class OutputEventCard(QFrame):
             self._setting_checked = False
 
     def _copy_content(self):
-        QApplication.clipboard().setText(self._copy_text)
+        if self._copy_text is None:
+            if self.kind == 'read':
+                self._copy_text = self._copy_source
+            elif self.kind == 'search':
+                self._copy_text = _search_text(self._copy_source)
+            else:
+                self._copy_text = _list_text(self._copy_source)
+        QApplication.clipboard().setText(self._copy_text or '')
         self.copy_button.flash()
 
     def _open_file(self):
@@ -649,9 +671,9 @@ class OutputEventCard(QFrame):
         else:
             self._apply_list_event(metadata, arguments, output)
             html_text = _list_html(output) if self.toggle.isChecked() else None
-        self._copy_text = (output if self.kind == 'read'
-                           else _search_text(output) if self.kind == 'search'
-                           else _list_text(output))
+        if output != self._copy_source or self._copy_text is None:
+            self._copy_source = output
+            self._copy_text = None
         if html_text is not None and html_text != self._content:
             self._content = html_text
             self.view.setHtml(html_text)

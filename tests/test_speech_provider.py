@@ -1487,6 +1487,61 @@ def test_only_one_local_whisper_model_is_cached(monkeypatch):
         local_models._LOCAL_MODEL_ACTIVE.clear()
 
 
+def test_cancelled_local_decode_waiter_exits_without_blocking(monkeypatch):
+    import time
+    from threading import Event, Thread
+
+    started = Event()
+    release = Event()
+    calls = []
+
+    class _Model:
+        def transcribe(self, _audio, **_options):
+            calls.append(time.monotonic())
+            if len(calls) == 1:
+                started.set()
+                release.wait(2.0)
+            return iter([]), None
+
+    monkeypatch.setattr(
+        batch, "_local_model",
+        lambda name, status=None, progress=None, cancel_event=None: _Model())
+    monkeypatch.setattr(batch, "_wav_to_float32", lambda _audio: [])
+    request = SpeechRequest(
+        provider="local", model="base", local_model="base")
+
+    active = Thread(
+        target=batch._transcribe_local, args=(request, b"wav"),
+        kwargs={"final": False}, daemon=True)
+    active.start()
+    try:
+        assert started.wait(1.0)
+        cancel = Event()
+        result = []
+
+        def waiting_decode():
+            began = time.monotonic()
+            result.append((batch._transcribe_local(
+                request, b"wav", cancel_event=cancel, final=False),
+                time.monotonic() - began))
+
+        waiter = Thread(target=waiting_decode, daemon=True)
+        waiter.start()
+        time.sleep(0.1)
+        cancel_started = time.monotonic()
+        cancel.set()
+        waiter.join(timeout=1.0)
+        assert not waiter.is_alive()
+        assert result and result[0][0] == ""
+        assert result[0][1] < 0.8
+        assert time.monotonic() - cancel_started < 0.5
+        assert len(calls) == 1
+    finally:
+        release.set()
+        active.join(timeout=1.0)
+        assert not active.is_alive()
+
+
 def test_local_transcription_forwards_cancel_to_model_preparation(monkeypatch):
     from threading import Event
 

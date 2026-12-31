@@ -236,6 +236,14 @@ class ProductState(FeatureRefs, WindowStateAliases):
         self._window.pool = value
 
     @property
+    def read_pool(self) -> QThreadPool:
+        return self._window.read_pool
+
+    @read_pool.setter
+    def read_pool(self, value: QThreadPool) -> None:
+        self._window.read_pool = value
+
+    @property
     def product_feature(self) -> ProductFeature:
         return self._window.product_feature
 

@@ -22,6 +22,7 @@ from skynet.ui.shared.widgets.components import (
     save_duration,
     set_theme_icon,
 )
+from skynet.ui.shared.widgets.event_helpers import event_card_signature
 from skynet.ui.shared.widgets.output_widgets import OutputEventCard, ShellEventCard
 from skynet.ui.shared.widgets.scroll_repaint import scroll_repaint_batch
 from skynet.ui.shared.widgets.tool_cards import FileEditCard
@@ -446,6 +447,7 @@ class ToolActivity(QWidget):
         super().__init__(parent)
         self.motion = ToolEventMotion(self, motion, scope)
         self.rows = {}
+        self._event_signatures = {}
         self.expanded_keys = set(expanded_keys or ())
         self.interactive = bool(interactive)
         self.cards_layout = QVBoxLayout(self)
@@ -554,6 +556,12 @@ class ToolActivity(QWidget):
             if (card is not None and isinstance(card, OutputEventCard)
                     and expected is OutputEventCard and card.kind != kind):
                 replace = True
+            signature = event_card_signature(event)
+            if (card is not None and not replace
+                    and self._event_signatures.get(key) == signature):
+                # The same event object often rides along in every streamed
+                # trace snapshot. Skip its card and motion work entirely.
+                continue
             previous = self.motion.before_update(key, card)
             if replace:
                 previous = None
@@ -576,10 +584,12 @@ class ToolActivity(QWidget):
                 self.motion.bind(key, card)
             else:
                 card.update_event(event)
+            self._event_signatures[key] = signature
             self.motion.after_update(key, card, previous)
         for key in list(self.rows):
             if key not in keys:
                 card = self.rows.pop(key)
+                self._event_signatures.pop(key, None)
                 self.motion.release(key)
                 self.cards_layout.removeWidget(card)
                 release_focus_before_removal(card)

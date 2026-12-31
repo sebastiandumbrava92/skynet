@@ -226,9 +226,10 @@ QComboBox::drop-down { border: none; width: 22px; }
 QComboBox::down-arrow { image: none; width: 0; height: 0; }
 QComboBox QAbstractItemView { background: $overlay; border: 1px solid $border_strong; color: $text; padding: 6px; outline: none; selection-background-color: $surface_raised; }
 QComboBox QAbstractItemView::item { padding: 9px 12px; min-height: 23px; }
-QWidget#dropdownPopup, QDialog#modelPopup { background: $overlay; color: $text; border: 1px solid $border_strong; border-radius: 0; }
-QListView#dropdownMenu, QListWidget#modelPopupResults { background: $overlay; color: $text; border: none; border-radius: 0; padding: 4px; outline: none; font-size: 12px; selection-background-color: $surface_raised; selection-color: $text; }
-QListWidget#modelPopupResults::item { background: $overlay; color: $text; padding: 8px 10px; margin: 0; min-height: 22px; border: none; border-radius: 4px; }
+QWidget#dropdownPopup, QFrame#modelPopup, QDialog#modelPopup { background: $overlay; color: $text; border: 1px solid $border_strong; border-radius: 0; }
+QListView#dropdownMenu { background: $overlay; color: $text; border: none; border-radius: 0; padding: 4px; outline: none; font-size: 12px; selection-background-color: $surface_raised; selection-color: $text; }
+QListWidget#modelPopupResults { background: transparent; color: $text; border: none; border-radius: 0; padding: 4px; outline: none; font-size: 12px; selection-background-color: $surface_raised; selection-color: $text; }
+QListWidget#modelPopupResults::item { background: transparent; color: $text; padding: 8px 10px; margin: 0; min-height: 22px; border: none; border-radius: 4px; }
 QListWidget#modelPopupResults::item:hover, QListWidget#modelPopupResults::item:selected { background: $surface_raised; color: $text; }
 QLineEdit#modelPopupSearch { background: $surface; color: $text; border: 1px solid $border; border-radius: 6px; padding: 8px 10px; }
 QListView#dropdownMenu::item { padding: 8px 10px; min-height: 22px; border: none; border-radius: 4px; }
@@ -771,12 +772,12 @@ QFrame#savedPromptRow, QFrame#eventCard, QFrame#setupCard {
     border: 1px solid $border;
     border-radius: 18px;
 }
-QFrame#card:hover, QFrame#panel:hover, QFrame#settingsCard:hover,
+QFrame#card:hover,
 QFrame#dashboardFeatureCard:hover, QFrame#dashboardHistoryCard:hover,
 QFrame#dashboardAgentCard:hover, QFrame#activeConversation:hover,
 QFrame#activityPanel:hover, QFrame#promptCard:hover,
 QFrame#attachmentCard:hover, QFrame#savedPromptRow:hover,
-QFrame#eventCard:hover, QFrame#setupCard:hover {
+QFrame#eventCard:hover {
     background: $surface_hover;
     border-color: $border_strong;
 }
@@ -886,6 +887,13 @@ QListWidget#providerList::item:selected, QListWidget#settingsList::item:selected
 QMenu {
     border-radius: 12px;
 }
+QFrame#recentsPopup, QFrame#savedPromptsPopup, QFrame#activityPopup,
+QFrame#modelPopup {
+    border-radius: 14px;
+}
+QLineEdit#modelPopupSearch {
+    border-radius: 10px;
+}
 QToolTip {
     border-radius: 10px;
 }
@@ -912,19 +920,17 @@ QWidget#appShell {
 QWidget#sidebar {
     background: $overlay;
     border: 1px solid $border;
-    border-radius: 16px;
 }
 QWidget#workspaceSurface {
     background: $surface;
     border: 1px solid $border_strong;
-    border-radius: 18px;
 }
 QFrame#topbar {
     background: transparent;
     border: none;
     border-bottom: 1px solid $border;
 }
-QFrame#card, QFrame#panel,
+QFrame#card, QFrame#panel, QFrame#settingsCard,
 QFrame#dashboardFeatureCard, QFrame#dashboardHistoryCard,
 QFrame#dashboardAgentCard, QFrame#activeConversation,
 QFrame#activityPanel, QFrame#promptCard, QFrame#promptForm,
@@ -932,26 +938,20 @@ QFrame#attachmentCard, QFrame#contextPreviewPane,
 QFrame#savedPromptRow, QFrame#setupCard {
     background: $surface_raised;
     border: 1px solid $border;
-    border-radius: 12px;
 }
-QFrame#card:hover, QFrame#panel:hover,
+QFrame#card:hover,
 QFrame#dashboardFeatureCard:hover, QFrame#dashboardHistoryCard:hover,
 QFrame#dashboardAgentCard:hover, QFrame#activeConversation:hover,
 QFrame#activityPanel:hover, QFrame#promptCard:hover,
-QFrame#promptForm:hover, QFrame#attachmentCard:hover,
-QFrame#contextPreviewPane:hover, QFrame#savedPromptRow:hover,
-QFrame#setupCard:hover {
+QFrame#attachmentCard:hover, QFrame#savedPromptRow:hover {
     background: $surface_hover;
     border-color: $border_strong;
 }
-QFrame#settingsSection, QFrame#settingsCard {
+QFrame#settingsSection {
     background: transparent;
     border: none;
     border-bottom: 1px solid $border;
     border-radius: 0;
-}
-QFrame#settingsCard:hover {
-    background: $surface_alt;
 }
 QFrame#settingsSection[last="true"] {
     border-bottom: none;
@@ -959,7 +959,6 @@ QFrame#settingsSection[last="true"] {
 QFrame#composerShell {
     background: $surface_raised;
     border: 1px solid $border;
-    border-radius: 26px;
 }
 QFrame#queueRunway {
     background: $surface_raised;
@@ -990,7 +989,6 @@ QPlainTextEdit#composer {
 QFrame#userMessage {
     background: $surface_raised;
     border: 1px solid $border;
-    border-radius: 20px;
 }
 QFrame#assistantMessage {
     background: transparent;
@@ -999,7 +997,6 @@ QFrame#assistantMessage {
 QFrame#thinkingPanel {
     background: $surface_raised;
     border: 1px solid $border;
-    border-radius: 20px;
 }
 QPlainTextEdit#thinkingEditor {
     border-radius: 22px;
@@ -1007,28 +1004,19 @@ QPlainTextEdit#thinkingEditor {
 QFrame#eventCard {
     background: $surface_raised;
     border: 1px solid $border;
-    border-radius: 16px;
 }
 QFrame#eventCard:hover, QFrame#thinkingPanel:hover {
     border-color: $border_strong;
 }
-QFrame#codeBlock {
-    border-radius: 10px;
-}
 QFrame#toast {
     background: $overlay;
     border: 1px solid $border_strong;
-    border-radius: 14px;
 }
 QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {
     border-radius: 10px;
     padding: 5px 10px;
 }
-QLineEdit {
-    border-radius: 14px;
-}
 QPushButton#primary, QPushButton#sidebarNewChat {
-    border-radius: 16px;
     padding: 7px 14px;
 }
 QPushButton#quiet {
@@ -1054,19 +1042,14 @@ QPushButton#dictateButton {
 QPushButton#nav, QPushButton#railNav {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 14px;
 }
 QPushButton#nav:checked, QPushButton#railNav:checked {
     background: $accent_soft;
     color: $text;
 }
-QPushButton#filterChip, QPushButton#historyFilter {
-    border-radius: 13px;
-}
 QListWidget::item, QTreeWidget::item {
     padding: 7px 9px;
     margin: 1px 0;
-    border-radius: 7px;
 }
 QListWidget#historyList::item:hover {
     background: $accent_soft;
@@ -1075,7 +1058,7 @@ QListWidget#historyList::item:hover {
 QListWidget::item:selected, QTreeWidget::item:selected {
     background: $accent_soft;
     color: $text;
-    border-radius: 7px;
+    border-radius: 11px;
 }
 QListWidget#providerList::item, QListWidget#settingsList::item {
     border-bottom: 1px solid $border;
@@ -1100,17 +1083,8 @@ QFrame#activeConversation[state="running"] {
 QFrame#divider, QFrame#vDivider {
     background: $border;
 }
-QMenu {
-    border-radius: 10px;
-}
-QToolTip {
-    border-radius: 10px;
-}
 QTabWidget::pane {
     border-radius: 12px;
-}
-QPushButton#jumpPill {
-    border-radius: 22px;
 }
 QScrollBar:vertical {
     width: 4px;
@@ -1144,7 +1118,7 @@ QFrame#activityPanel, QFrame#promptCard, QFrame#promptForm,
 QFrame#attachmentCard, QFrame#contextPreviewPane,
 QFrame#savedPromptRow, QFrame#setupCard, QFrame#toast,
 QFrame#sideRail, QFrame#subagentPanel, QFrame#recentsPopup,
-QFrame#savedPromptsPopup, QFrame#activityPopup,
+QFrame#savedPromptsPopup, QFrame#activityPopup, QFrame#modelPopup,
 QFrame#dashboardToolbar {
     border-radius: 18px;
 }
@@ -1201,7 +1175,7 @@ QPushButton#jumpPill, QPushButton#sideRailPill {
 QPushButton#graphTurnChip, QPushButton#findOption {
     border-radius: 10px;
 }
-QComboBox#chatSelector, QLineEdit#historySearch {
+QComboBox#chatSelector, QLineEdit#historySearch, QLineEdit#modelPopupSearch {
     border-radius: 12px;
 }
 QListWidget::item, QTreeWidget::item {

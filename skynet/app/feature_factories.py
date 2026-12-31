@@ -101,7 +101,10 @@ def init_core_features(window):
         persistence=persistence, toast=toast, status=status,
         search_chat_ids=window.store.search_chat_ids,
         search_text_for_chat=window.store.search_text_for_chat,
-        search_fields_for_chat=getattr(window.store, 'search_fields_for_chat', None))
+        search_fields_for_chat=getattr(window.store, 'search_fields_for_chat', None),
+        search_fields_for_chats=getattr(window.store, 'search_fields_for_chats', None),
+        run_read=lambda operation, ready, error=None: window.product_feature.run_read(
+            operation, ready, error))
     window.recents_feature = RecentsFeature(
         chats=window.chats, recents=window.recents, settings=window.settings,
         persistence=persistence, toast=toast, status=status, parent=window,

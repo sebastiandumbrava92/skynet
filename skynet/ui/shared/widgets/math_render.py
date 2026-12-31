@@ -95,6 +95,20 @@ def is_indented_code_line(text: str, index: int) -> bool:
     return not text[previous_start:previous_end].strip()
 
 
+@lru_cache(maxsize=32)
+def _closing_fence_pattern(character: str, length: int):
+    return re.compile(
+        r"^ {0,3}" + re.escape(character) + "{" + str(length) + r",}"
+        r"[ \t]*(?:\r?\n|$)",
+        re.MULTILINE,
+    )
+
+
+@lru_cache(maxsize=16)
+def _inline_code_pattern(run: int):
+    return re.compile(r"(?<!`)" + "`" * run + r"(?!`)")
+
+
 def skip_fenced_block(text: str, index: int) -> int | None:
     if not _is_line_start(text, index):
         return None
@@ -102,11 +116,7 @@ def skip_fenced_block(text: str, index: int) -> int | None:
     if match is None:
         return None
     fence = match.group(1)
-    closing = re.compile(
-        r"^ {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}"
-        r"[ \t]*(?:\r?\n|$)",
-        re.MULTILINE,
-    )
+    closing = _closing_fence_pattern(fence[0], len(fence))
     close = closing.search(text, match.end())
     return close.end() if close is not None else len(text)
 
@@ -117,7 +127,7 @@ def skip_inline_code(text: str, index: int) -> int:
         run += 1
     if run == 0:
         return index + 1
-    pattern = re.compile(r"(?<!`)" + "`" * run + r"(?!`)")
+    pattern = _inline_code_pattern(run)
     match = pattern.search(text, index + run)
     return match.end() if match is not None else index + run
 

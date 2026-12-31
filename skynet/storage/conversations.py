@@ -10,7 +10,6 @@ import time
 import uuid
 from copy import deepcopy
 
-from skynet.domain import Chat
 from skynet.settings import CONFIG_VERSION
 from skynet.storage.paths import StorageError
 
@@ -431,7 +430,6 @@ class ConversationRepository:
         dirty_chats = []
         append_changes = {}
         append_acks = {}
-        normalized_all = True
         if isinstance(settings, dict) and settings.get("save_history") is False:
             # The writer clears history when saving is disabled. Resolve lazy
             # readable payloads before handing it that snapshot, so unopened
@@ -468,12 +466,10 @@ class ConversationRepository:
                             for key, value in chat.items()
                             if key != "messages"
                         }
-                        normalized_meta = Chat.from_dict(metadata).to_dict()
                     except (TypeError, ValueError):
-                        normalized_all = False
                         dirty_chats.append(deepcopy(chat))
                         continue
-                    dirty_chats.append(normalized_meta)
+                    dirty_chats.append(metadata)
                     append_changes[chat_id] = {
                         "base_count": appended[1],
                         "message_count": len(chat.get("messages", [])),
@@ -501,17 +497,24 @@ class ConversationRepository:
                             exc,
                         )
                         continue
-                # Normalize once here, in the GUI thread. The writer can then
-                # compact and serialize this snapshot without making a second
-                # full copy of the message graph.
+                # Copy the raw state cheaply here. The writer thread performs
+                # schema normalization and compaction before serialization.
                 try:
-                    dirty_chats.append(Chat.from_dict(chat).to_dict())
+                    snapshot_chat = {
+                        key: deepcopy(value)
+                        for key, value in chat.items()
+                        if key != "messages"
+                    }
+                    if "messages" in chat:
+                        snapshot_chat["messages"] = deepcopy(
+                            list(messages or ()))
+                    dirty_chats.append(snapshot_chat)
                 except (TypeError, ValueError):
-                    normalized_all = False
                     dirty_chats.append(deepcopy(chat))
         snapshot = {
             "version": CONFIG_VERSION,
-            "_normalized_chats": normalized_all,
+            # Raw copied conversations; normalization runs on the writer.
+            "_normalized_chats": False,
             "_append_changes": append_changes,
             "connections": deepcopy(connections),
             "chats": dirty_chats,

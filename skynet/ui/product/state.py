@@ -29,8 +29,13 @@ class ProductStateMixin:
         host = self.host
         if (self.queue is not None) and host.product_ready:
             for chat in self.chats:
-                queued = deepcopy(list(self.queue.items(chat['id'])))
                 stored = chat.get('queued_messages')
+                if not self.queue.has(chat['id']):
+                    if not stored:
+                        continue
+                    queued = []
+                else:
+                    queued = deepcopy(list(self.queue.items(chat['id'])))
                 # A missing queue and an empty queue are the same state. Avoid
                 # dirtying (and therefore loading) every unopened transcript on
                 # startup just to write an empty list.

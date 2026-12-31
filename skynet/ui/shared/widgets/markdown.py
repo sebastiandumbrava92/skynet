@@ -1,6 +1,7 @@
 """Focused markdown widgets."""
 
 import re
+from functools import lru_cache
 from math import ceil
 
 from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer
@@ -65,7 +66,7 @@ def markdown_parts(text):
     lines = text.splitlines(keepends=True)
     index = 0
     while index < len(lines):
-        match = re.match(r'^ {0,3}(`{3,}|~{3,})([^\r\n]*)(?:\r?\n)?$', lines[index])
+        match = _FENCE_OPEN.match(lines[index])
         if not match or (match[1][0] == '`' and '`' in match[2]):
             prose.append(lines[index]); index += 1
             continue
@@ -76,8 +77,9 @@ def markdown_parts(text):
         index += 1
         code = []
         closed = False
+        closing_pattern = _fence_close_pattern(fence[0], len(fence))
         while index < len(lines):
-            if re.match(r'^ {0,3}' + re.escape(fence[0]) + '{' + str(len(fence)) + r',}[ \t]*(?:\r?\n)?$', lines[index]):
+            if closing_pattern.match(lines[index]):
                 index += 1
                 closed = True
                 break
@@ -86,6 +88,16 @@ def markdown_parts(text):
     if prose or not parts:
         parts.append(('markdown', '', ''.join(prose), True))
     return parts
+
+
+_FENCE_OPEN = re.compile(r'^ {0,3}(`{3,}|~{3,})([^\r\n]*)(?:\r?\n)?$')
+
+
+@lru_cache(maxsize=32)
+def _fence_close_pattern(character, length):
+    return re.compile(
+        r'^ {0,3}' + re.escape(character) + '{' + str(length) + r',}'
+        r'[ \t]*(?:\r?\n)?$')
 
 
 _HTML_TAG_START = re.compile(r"</?[A-Za-z]")

@@ -45,6 +45,38 @@ def test_append_snapshot_copies_metadata_and_new_messages_only():
     ]
 
 
+def test_snapshot_defers_normalization_and_copies_raw_state():
+    repo = ConversationRepository([{
+        "id": "c1",
+        "title": "Raw",
+        "messages": [{
+            "role": "user",
+            "content": "hello",
+            "tool_events": [{
+                "id": "t1",
+                "name": "read_file",
+                "state": "completed",
+                "metadata": {"path": "a.py"},
+            }],
+        }],
+    }])
+    repo.mark_dirty("c1")
+    snapshot = repo.build_save_snapshot([], {}, "")
+    chat = snapshot["chats"][0]
+
+    assert snapshot["_normalized_chats"] is False
+    assert chat["id"] == "c1"
+    assert chat["messages"][0]["content"] == "hello"
+    assert chat["messages"][0]["tool_events"][0]["metadata"] == {
+        "path": "a.py"}
+
+    repo.find("c1")["messages"][0]["content"] = "changed later"
+    repo.find("c1")["messages"][0]["tool_events"][0]["metadata"]["path"] = "b.py"
+    assert chat["messages"][0]["content"] == "hello"
+    assert chat["messages"][0]["tool_events"][0]["metadata"] == {
+        "path": "a.py"}
+
+
 def test_acknowledging_an_older_revision_does_not_clear_a_newer_dirty_flag():
     repo = ConversationRepository([])
     repo.create("c1")

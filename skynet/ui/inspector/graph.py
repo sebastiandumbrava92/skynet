@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import html
+import logging
 from collections.abc import Mapping
+from copy import deepcopy
+from types import SimpleNamespace
 
 from PySide6.QtCore import (
     Qt,
@@ -101,6 +104,74 @@ from skynet.ui.inspector.graph_viewport import (
 )
 from skynet.ui.shared.theme import color
 
+log = logging.getLogger(__name__)
+
+
+def _compute_graph_snapshot(
+    chat, messages, request, message_offset, previous_positions,
+    expanded_paths, depth, group_expansion,
+):
+    """Build and lay out a graph without touching Qt widgets.
+
+    All arguments are snapshots captured on the GUI thread so live streaming
+    updates cannot mutate the input while the worker is reading it.
+    """
+    graph = build_chat_graph(
+        chat,
+        messages,
+        request=request,
+        message_offset=message_offset,
+    )
+    for node in graph.nodes.values():
+        if node.kind == "action_group":
+            node.meta["detail_preview"] = depth >= 2
+            node.meta["manual_expanded"] = group_expansion.get(node.id)
+    manual_expansion = any(
+        group_expansion.get(node.id, False)
+        for node in graph.nodes.values()
+        if node.kind == "action_group"
+    )
+    paths = set(expanded_paths)
+    if paths or depth >= 2 or manual_expansion:
+        layout_conversation(graph, paths)
+    if previous_positions and depth < 2 and not manual_expansion:
+        stabilize_layout(graph, previous_positions, paths)
+    for node in graph.nodes.values():
+        if node.kind == "diff" and node.meta.get("path"):
+            node.meta["stack_expanded"] = (
+                str(node.meta["path"]) in paths)
+    return graph
+
+
+def _compute_layout_snapshot(nodes, edges, expanded_paths):
+    """Run the pure node layout over lightweight snapshots off-thread."""
+    layout_nodes = {
+        node_id: SimpleNamespace(
+            id=node_id, kind=kind, meta=meta, x=float(x), y=float(y))
+        for node_id, (kind, meta, x, y) in nodes.items()
+    }
+    layout_edges = [
+        SimpleNamespace(
+            id=edge_id, source=source, target=target, meta=dict(meta))
+        for edge_id, source, target, meta in edges
+    ]
+    graph = SimpleNamespace(nodes=layout_nodes, edges=layout_edges)
+    layout_conversation(graph, expanded_paths)
+    positions = {
+        node_id: (node.x, node.y)
+        for node_id, node in layout_nodes.items()
+    }
+    routes = {
+        edge.id: {
+            key: edge.meta[key]
+            for key in ("route", "gutter_y", "fade")
+            if key in edge.meta
+        }
+        for edge in layout_edges
+        if edge.meta.get("route") == "gutter"
+    }
+    return positions, routes
+
 
 def available() -> bool:
     """Return whether graphcore and the graph builder can be imported."""
@@ -153,12 +224,21 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
         self._search_moved_view = False
         self._impact_path = ""
         self._impact_ids: set[str] = set()
+        run_read = getattr(host, "run_read", None)
+        self.run_read = run_read if callable(run_read) else None
+        self._build_token = 0
+        self._build_running = False
+        self._build_again = False
+        self._build_callbacks = []
+        self._next_build_callbacks = []
+        self._message_snapshot_key = None
+        self._message_snapshot = None
         self.drawer = None
         self.minimap = None
         self._build_timer = QTimer(self)
         self._build_timer.setSingleShot(True)
         self._build_timer.setInterval(250)
-        self._build_timer.timeout.connect(self._build_now)
+        self._build_timer.timeout.connect(self._build_async)
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(120)
@@ -355,10 +435,11 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
         self._signature = None
         self._fit_scale = None
         if self.isVisible() and self._chat:
-            self._build_now(force=True)
             # A scope change can materially resize the graph. Fit after the
             # rebuild so the user does not land in empty space.
-            QTimer.singleShot(0, self, self._fit)
+            self._build_async(
+                force=True,
+                after=lambda: QTimer.singleShot(0, self, self._fit))
 
     def _update_stats(self):
         label = getattr(self, "stats_label", None)
@@ -470,19 +551,9 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
         self._sync_altitude_bar()
         self.update()
 
-    def export_image(self, path):
-        """Render the visible graph view to PNG, SVG, or PDF.
-
-        The export matches the current structural view: semantic depth,
-        expanded file stacks, and turn isolation. Transient search and other
-        dimming are cleared so the artifact is readable, then restored.
-        """
+    def _export_ready_graph(self, path):
         if not GRAPH_AVAILABLE or self.canvas is None:
             return False
-        if self._chat:
-            # A live update may still be waiting on the rebuild timer. Export
-            # must never write the previous graph.
-            self._build_now(force=True)
         if self._graph is None or not self._graph.nodes:
             return False
         canvas = self.canvas
@@ -500,6 +571,41 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
             canvas.set_node_dim_filter(node_filter)
         return True
 
+    def export_image(self, path):
+        """Render the visible graph view to PNG, SVG, or PDF.
+
+        The export matches the current structural view: semantic depth,
+        expanded file stacks, and turn isolation. Transient search and other
+        dimming are cleared so the artifact is readable, then restored.
+        """
+        if not GRAPH_AVAILABLE or self.canvas is None:
+            return False
+        if self._chat:
+            # A live update may still be waiting on the rebuild timer. Export
+            # must never write the previous graph.
+            self._build_now(force=True)
+        return self._export_ready_graph(path)
+
+    def export_image_async(self, path, done):
+        """Build in the background, then render the export on the GUI thread."""
+        if not GRAPH_AVAILABLE or self.canvas is None:
+            done(False, None)
+            return
+
+        def render():
+            try:
+                exported = self._export_ready_graph(path)
+            except Exception as exc:
+                log.debug("Graph export failed", exc_info=True)
+                done(False, exc)
+            else:
+                done(exported, None)
+
+        if self._chat:
+            self._build_async(force=True, after=render)
+        else:
+            render()
+
     def clear(self):
         self._chat = {}
         self._chat_id = ""
@@ -509,6 +615,13 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
         self._reset_graph()
 
     def _reset_graph(self):
+        self._build_token += 1
+        self._build_running = False
+        self._build_again = False
+        self._build_callbacks = []
+        self._next_build_callbacks = []
+        self._message_snapshot_key = None
+        self._message_snapshot = None
         self._discard_animations(
             self._enter_animations + self._edge_animations
             + self._depth_animations)
@@ -715,8 +828,19 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
             # passing 250 here would undo the back-off on every update.
             self._build_timer.start()
 
+    def _layout_state_key(self):
+        return (
+            self._depth,
+            frozenset(self._expanded_paths),
+            tuple(sorted((str(key), value)
+                         for key, value in self._group_expansion.items())),
+        )
+
     def _build_now(self, force: bool = False):
         self._build_timer.stop()
+        self._build_token += 1
+        self._build_running = False
+        self._build_again = False
         if not GRAPH_AVAILABLE:
             return
         if not force and self._graph is not None and not self._graph_visible:
@@ -747,11 +871,6 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
             request=self._request,
             message_offset=message_offset,
         )
-        self._message_offset = message_offset
-        first = self._graph is None
-        selected = self._selected_id
-        self._graph = graph
-        self._signature = signature
         self._apply_depth_meta(graph)
         self._apply_expansion_meta(graph)
         # A manual collapse is stored as False so it can override zoom
@@ -768,6 +887,173 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
         if previous_positions and self._depth < 2 and not manual_expansion:
             stabilize_layout(
                 graph, previous_positions, self._expanded_paths)
+        self._install_graph(
+            graph, signature, message_offset,
+            previous_positions, previous_edge_ids, previous_states)
+
+    def _run_build_callbacks(self, callbacks):
+        for callback in callbacks or ():
+            if not callable(callback):
+                continue
+            try:
+                callback()
+            except Exception:
+                log.warning("Graph build callback failed", exc_info=True)
+
+    def _build_async(self, force: bool = False, after=None):
+        """Build and lay out the graph on a worker when background reads exist."""
+        self._build_timer.stop()
+        callbacks = list(self._next_build_callbacks)
+        self._next_build_callbacks.clear()
+        if after is not None:
+            callbacks.append(after)
+        if not GRAPH_AVAILABLE:
+            self._run_build_callbacks(callbacks)
+            return
+        if not force and self._graph is not None and not self._graph_visible:
+            self._run_build_callbacks(callbacks)
+            return
+        if not callable(self.run_read):
+            self._build_now(force=force)
+            self._run_build_callbacks(callbacks)
+            return
+        if self._build_running:
+            self._build_again = True
+            if callbacks:
+                self._next_build_callbacks.extend(callbacks)
+            return
+        messages, message_offset = self._messages_for_graph()
+        message_digest = _conversation_digest(messages)
+        signature = self._signature_for(
+            messages, message_offset, message_digest)
+        if signature == self._signature and self._graph is not None:
+            self._run_build_callbacks(callbacks)
+            return
+        if not self._chat:
+            self._reset_graph()
+            self._signature = signature
+            self._run_build_callbacks(callbacks)
+            return
+        previous_positions = (
+            {node.id: (node.x, node.y)
+             for node in self._graph.nodes.values()}
+            if self._graph is not None else None)
+        previous_edge_ids = (
+            {edge.id for edge in self._graph.edges}
+            if self._graph is not None else set())
+        previous_states = (
+            {node.id: self._node_state(node)
+             for node in self._graph.nodes.values()
+             if node.kind in ("agent", "action_group")}
+            if self._graph is not None else {})
+        expanded_paths = frozenset(self._expanded_paths)
+        group_expansion = dict(self._group_expansion)
+        depth = self._depth
+        state_key = self._layout_state_key()
+        message_key = (
+            self._chat_id, message_offset, len(messages), message_digest)
+        try:
+            chat_snapshot = {
+                "id": self._chat.get("id"),
+                "title": self._chat.get("title"),
+                "model": self._chat.get("model"),
+                "project_root": self._chat.get("project_root"),
+                "context_limit": self._chat.get("context_limit"),
+                "subagents": deepcopy(self._chat.get("subagents")),
+            }
+            request_snapshot = None
+            if isinstance(self._request, Mapping):
+                request_snapshot = {
+                    key: deepcopy(self._request.get(key))
+                    for key in (
+                        "content", "thinking", "content_parts",
+                        "thinking_parts", "execution_steps", "tool_events",
+                        "model", "status", "subagents",
+                    )
+                    if key in self._request
+                }
+            if (self._message_snapshot_key == message_key
+                    and self._message_snapshot is not None):
+                messages_snapshot = self._message_snapshot
+            else:
+                messages_snapshot = deepcopy(messages)
+                self._message_snapshot_key = message_key
+                self._message_snapshot = messages_snapshot
+        except Exception:
+            log.debug("Could not snapshot graph input", exc_info=True)
+            self._build_now(force=force)
+            self._run_build_callbacks(callbacks)
+            return
+        self._build_token += 1
+        token = self._build_token
+        self._build_running = True
+        self._build_again = False
+        self._build_callbacks = list(callbacks)
+
+        def operation():
+            return _compute_graph_snapshot(
+                chat_snapshot, messages_snapshot, request_snapshot,
+                message_offset, previous_positions, expanded_paths,
+                depth, group_expansion)
+
+        def ready(graph):
+            if token != self._build_token:
+                return
+            self._build_running = False
+            pending_callbacks = self._build_callbacks
+            self._build_callbacks = []
+            if state_key != self._layout_state_key():
+                self._next_build_callbacks = (
+                    pending_callbacks + self._next_build_callbacks)
+                self._schedule_build()
+                return
+            self._install_graph(
+                graph, signature, message_offset,
+                previous_positions, previous_edge_ids, previous_states)
+            if self._build_again:
+                self._build_again = False
+                self._next_build_callbacks = (
+                    pending_callbacks + self._next_build_callbacks)
+                self._schedule_build()
+            else:
+                self._run_build_callbacks(pending_callbacks)
+
+        def failed(message):
+            if token != self._build_token:
+                return
+            self._build_running = False
+            pending_callbacks = (
+                self._build_callbacks + self._next_build_callbacks)
+            self._build_callbacks = []
+            self._next_build_callbacks = []
+            log.warning("Background graph build failed: %s", message)
+            try:
+                self._build_now(force=force)
+            except Exception:
+                log.debug("Graph rebuild fallback failed", exc_info=True)
+            self._run_build_callbacks(pending_callbacks)
+
+        try:
+            self.run_read(operation, ready, failed)
+        except Exception as exc:  # noqa: BLE001 - boundary: fall back to sync
+            self._build_running = False
+            pending_callbacks = (
+                self._build_callbacks + self._next_build_callbacks)
+            self._build_callbacks = []
+            self._next_build_callbacks = []
+            log.warning("Could not start background graph build: %s", exc)
+            self._build_now(force=force)
+            self._run_build_callbacks(pending_callbacks)
+
+    def _install_graph(
+        self, graph, signature, message_offset, previous_positions,
+        previous_edge_ids, previous_states,
+    ):
+        self._message_offset = message_offset
+        first = self._graph is None
+        selected = self._selected_id
+        self._graph = graph
+        self._signature = signature
         self._discard_animations(
             self._enter_animations + self._edge_animations
             + self._depth_animations)
@@ -869,8 +1155,11 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
                 if item is not None:
                     item.setPos(x, y)
 
-    def _signature_for(self, messages, message_offset=0):
+    def _signature_for(self, messages, message_offset=0,
+                       conversation_digest=None):
         request = self._request if isinstance(self._request, Mapping) else None
+        digest = (_conversation_digest(messages)
+                  if conversation_digest is None else conversation_digest)
         return (
             self._chat_id,
             str(self._chat.get("title") or ""),
@@ -878,7 +1167,7 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
             str(self._chat.get("project_root") or ""),
             int(message_offset or 0),
             len(messages),
-            _conversation_digest(messages),
+            digest,
             _subagents_revision(self._chat.get("subagents")),
             self._request_id,
             request_signature(self._request),
@@ -958,7 +1247,7 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
         )
         self._fit_turn(self._followed_turn)
 
-    def _tidy(self):
+    def _tidy_now(self):
         if self._graph is None or self.canvas is None:
             return
         layout_conversation(self._graph, self._expanded_paths)
@@ -967,6 +1256,91 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
             for node_id, node in self._graph.nodes.items()
         })
         self._apply_visibility()
+
+    def _tidy(self):
+        if self._graph is None or self.canvas is None:
+            return
+        if not callable(self.run_read):
+            self._tidy_now()
+            return
+        graph = self._graph
+        token = self._build_token
+        try:
+            nodes = {
+                node_id: (
+                    node.kind,
+                    dict(node.meta) if isinstance(node.meta, dict) else {},
+                    node.x,
+                    node.y,
+                )
+                for node_id, node in graph.nodes.items()
+            }
+            edges = [
+                (
+                    edge.id,
+                    edge.source,
+                    edge.target,
+                    dict(edge.meta) if isinstance(edge.meta, dict) else {},
+                )
+                for edge in graph.edges
+                if isinstance(getattr(edge, "meta", None), dict)
+                and edge.meta.get("cross_turn")
+            ]
+        except Exception:
+            log.debug("Could not snapshot graph layout input", exc_info=True)
+            self._tidy_now()
+            return
+        expanded_paths = frozenset(self._expanded_paths)
+        state_key = (
+            expanded_paths,
+            tuple(sorted(
+                (str(key), value)
+                for key, value in self._group_expansion.items())),
+        )
+
+        def operation():
+            return _compute_layout_snapshot(nodes, edges, expanded_paths)
+
+        def ready(result):
+            if self._graph is not graph or self._build_token != token:
+                return
+            if state_key != (
+                    frozenset(self._expanded_paths),
+                    tuple(sorted(
+                        (str(key), value)
+                        for key, value in self._group_expansion.items()))):
+                return
+            positions, routes = result
+            for node_id, (x, y) in positions.items():
+                node = graph.nodes.get(node_id)
+                if node is not None:
+                    node.x = float(x)
+                    node.y = float(y)
+            for edge in graph.edges:
+                route = routes.get(edge.id)
+                if route:
+                    edge.meta.update(route)
+            positions = {
+                node_id: (node.x, node.y)
+                for node_id, node in graph.nodes.items()
+            }
+            self.canvas.animate_positions(positions)
+            self._apply_visibility()
+
+        def failed(message):
+            if self._graph is not graph or self._build_token != token:
+                return
+            log.warning("Background graph layout failed: %s", message)
+            try:
+                self._tidy_now()
+            except Exception:
+                log.debug("Graph tidy fallback failed", exc_info=True)
+
+        try:
+            self.run_read(operation, ready, failed)
+        except Exception as exc:  # noqa: BLE001 - boundary: fall back to sync
+            log.warning("Could not start background graph layout: %s", exc)
+            self._tidy_now()
 
     def _expand_all(self):
         if self._graph is None:

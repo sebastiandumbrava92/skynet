@@ -48,6 +48,10 @@ FACE_INSET = 3.0
 FOCUS_INSET = 3.0
 ORBIT_TRACK_INSET = 1.0
 ORBIT_ARC_FRACTION = 0.31
+# BusySpinner paints a 255-degree arc; a focused working tile expands its
+# orbit to the same sweep so keyboard focus reads as clearly as the glyph.
+ORBIT_FOCUS_ARC_FRACTION = 255.0 / 360.0
+ORBIT_FOCUS_TRANSITION_MS = 180
 ORBIT_SAMPLES = 48
 
 
@@ -58,7 +62,9 @@ def collapsed_tile_size() -> int:
 
 
 def _tile_radius() -> int:
-    return {"classic": 8, "layered": 10, "capsule": 18}.get(
+    # Capsule uses a true circle so the working orbit keeps constant curvature
+    # instead of slowing along straight edges and tightening at the corners.
+    return {"classic": 8, "layered": 10, "capsule": 999}.get(
         presentation_style(), 10)
 
 
@@ -227,6 +233,8 @@ class ChatDockTile(QAbstractButton):
         self._orbit_points = []
         self._busy_phase = (sum(ord(char) for char in str(
             (entry or {}).get("id") or "chat")) % 100) / 100.0
+        self._focus_arc = 0.0
+        self._focus_arc_target = 0.0
         self._busy_timer = QTimer(self)
         self._busy_timer.setInterval(BUSY_INTERVAL_MS)
         self._busy_timer.timeout.connect(self._advance_busy)
@@ -257,6 +265,8 @@ class ChatDockTile(QAbstractButton):
             self._entry.get("busy")) and self._status_kind != "attention"
         self._unread = bool(self._entry.get("unread"))
         self._sync_busy_timer()
+        expanded = bool(self._entry.get("active")) or self.hasFocus()
+        self._set_focus_arc_target(1.0 if expanded else 0.0)
         self.setToolTip(entry_tooltip(self._entry))
         self.setAccessibleName(entry_accessible_name(self._entry))
         self.update()
@@ -283,7 +293,33 @@ class ChatDockTile(QAbstractButton):
         # The rounded path runs clockwise, so decreasing the phase moves the
         # orbit counter-clockwise to match BusySpinner.
         self._busy_phase = (self._busy_phase - BUSY_PHASE_STEP) % 1.0
+        step = BUSY_INTERVAL_MS / ORBIT_FOCUS_TRANSITION_MS
+        delta = self._focus_arc_target - self._focus_arc
+        if abs(delta) <= step:
+            self._focus_arc = self._focus_arc_target
+        else:
+            self._focus_arc += step if delta > 0 else -step
         self.update()
+
+    def _set_focus_arc_target(self, target: float):
+        self._focus_arc_target = float(target)
+        # With no visible orbit there is nothing to animate; keep the stored
+        # value aligned so the next working state starts at the right length.
+        if self._reduced_motion() or not self._busy_active:
+            self._focus_arc = self._focus_arc_target
+        elif self._focus_arc != self._focus_arc_target:
+            self._sync_busy_timer()
+        self.update()
+
+    def _orbit_arc_fraction(self) -> float:
+        # Ease the arc-length change in and out so focus gains and losses do
+        # not pop against the steadily rotating orbit.
+        t = max(0.0, min(1.0, self._focus_arc))
+        eased = t * t * (3.0 - 2.0 * t)
+        return (
+            ORBIT_ARC_FRACTION
+            + (ORBIT_FOCUS_ARC_FRACTION - ORBIT_ARC_FRACTION) * eased
+        )
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -333,13 +369,14 @@ class ChatDockTile(QAbstractButton):
         return path
 
     def _orbit_segment(self, track: QPainterPath, phase: float) -> QPainterPath:
-        steps = max(16, int(ORBIT_SAMPLES * ORBIT_ARC_FRACTION))
+        arc_fraction = self._orbit_arc_fraction()
+        steps = max(16, int(ORBIT_SAMPLES * arc_fraction))
         segment = QPainterPath()
         points = self._orbit_points
         if points:
             count = len(points)
             for index in range(steps + 1):
-                percent = (phase + ORBIT_ARC_FRACTION * index / steps) % 1.0
+                percent = (phase + arc_fraction * index / steps) % 1.0
                 point = points[int(percent * count) % count]
                 if index == 0:
                     segment.moveTo(point)
@@ -348,7 +385,7 @@ class ChatDockTile(QAbstractButton):
             return segment
         for index in range(steps + 1):
             point = track.pointAtPercent(
-                (phase + ORBIT_ARC_FRACTION * index / steps) % 1.0)
+                (phase + arc_fraction * index / steps) % 1.0)
             if index == 0:
                 segment.moveTo(point)
             else:
@@ -487,13 +524,28 @@ class ChatDockTile(QAbstractButton):
         super().leaveEvent(event)
 
     def focusInEvent(self, event):
+        parent = self.parentWidget()
+        if (event.reason() == Qt.FocusReason.ActiveWindowFocusReason
+                and parent is not None and parent.isWindow()):
+            # A standalone dock should not auto-focus a tile just because its
+            # window was activated; keyboard focus enters explicitly instead.
+            self.clearFocus()
+            return
         self._focus_visible = event.reason() != Qt.FocusReason.MouseFocusReason
+        # The focus ring is keyboard-only, but a focused working tile should
+        # always show its expanded orbit sweep.
+        self._set_focus_arc_target(1.0)
         self.focused.emit(self.chat_id)
         self.update()
         super().focusInEvent(event)
 
     def focusOutEvent(self, event):
         self._focus_visible = False
+        # Selecting a conversation moves keyboard focus to the chat surface.
+        # The active conversation stays expanded so it still reads as the
+        # focused entry instead of snapping back right after the click.
+        expanded = bool(self._entry.get("active"))
+        self._set_focus_arc_target(1.0 if expanded else 0.0)
         self.update()
         super().focusOutEvent(event)
 

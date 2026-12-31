@@ -1,8 +1,11 @@
 """Background read jobs and result delivery."""
 
+import logging
 import uuid
 
 from PySide6.QtCore import QObject, QRunnable, Signal
+
+log = logging.getLogger(__name__)
 
 
 class JobSignals(QObject):
@@ -13,9 +16,10 @@ class JobSignals(QObject):
 
 class ReadJob(QRunnable):
     """Run a bounded operation without blocking the GUI."""
-    def __init__(self, operation):
+    def __init__(self, operation, cleanup=None):
         super().__init__()
         self.operation = operation
+        self.cleanup = cleanup
         self.signals = JobSignals()
         self._cancelled = False
 
@@ -38,13 +42,21 @@ class ReadJob(QRunnable):
             if not self.cancelled:
                 self.signals.failed.emit(str(exc))
         finally:
+            if self.cleanup is not None:
+                try:
+                    self.cleanup()
+                except Exception:
+                    log.debug("Read job cleanup failed", exc_info=True)
             self.signals.done.emit()
 
 
 class ProductReadMixin:
     def _run_read(self, operation, ready, error=None):
         host = self.host
-        job = ReadJob(operation)
+        store = getattr(host, "store", None)
+        release = getattr(store, "release_history_thread", None)
+        cleanup = release if callable(release) else None
+        job = ReadJob(operation, cleanup=cleanup)
         key = uuid.uuid4().hex
         host._read_jobs[key] = job
         report = error or (lambda message: self.show_toast(self._redact(message), timeout=8000))
@@ -59,5 +71,6 @@ class ProductReadMixin:
         job.signals.ready.connect(delivered)
         job.signals.failed.connect(lambda message: report(self._redact(message)) if not host._closing else None)
         job.signals.done.connect(lambda: host._read_jobs.pop(key, None))
-        host.pool.start(job)
+        pool = getattr(host, "read_pool", None) or host.pool
+        pool.start(job)
         return job

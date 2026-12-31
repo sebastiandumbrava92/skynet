@@ -517,7 +517,9 @@ def _transcribe_local(
             options["best_of"] = 1
         try:
             decode_started = time.monotonic()
-            with _LOCAL_DECODE_LOCK:
+            with _LOCAL_DECODE_LOCK.guard(cancel_event):
+                if cancelled():
+                    return ""
                 segments, info = model.transcribe(  # type: ignore[attr-defined]
                     _wav_to_float32(audio),
                     **options,

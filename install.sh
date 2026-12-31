@@ -56,6 +56,8 @@ Environment:
   PYTHON                    Python 3.11+ interpreter to use
   SKYNET_DESKTOP_ICON_COLOR Colour for the installed Linux icon
                             (default #d7d7d7)
+  SKYNET_HOME               Profile directory for the installed Python API
+                            manual (default ~/.skynet)
 
 Externally managed Pythons:
   Debian, Ubuntu, and similar distributions mark the system Python as
@@ -385,6 +387,16 @@ fi
 
 SKYNET_BIN="$SCRIPTS_DIR/skynet"
 [[ -x "$SKYNET_BIN" ]] || die "pip finished, but $SKYNET_BIN was not created."
+
+API_SOURCE="$ROOT/docs/api.md"
+[[ -f "$API_SOURCE" ]] || die "API manual not found: $API_SOURCE"
+PROFILE_HOME="${SKYNET_HOME:-${HOME:?}/.skynet}"
+PROFILE_HOME="${PROFILE_HOME/#\~/$HOME}"
+mkdir -p "$PROFILE_HOME"
+chmod 0700 "$PROFILE_HOME" 2>/dev/null || true
+(umask 077; cp "$API_SOURCE" "$PROFILE_HOME/API.md")
+chmod 0600 "$PROFILE_HOME/API.md"
+printf 'API manual installed: %s\n' "$PROFILE_HOME/API.md"
 
 if [[ "$DESKTOP_ENTRY" -eq 1 ]]; then
     ICON_DIR="$DATA_HOME/icons/hicolor/scalable/apps"

@@ -487,6 +487,39 @@ class HistoryStore:
             return {}
         return {key: str(row[column] or '') for key, column in _SEARCH_FIELD_COLUMNS.items()} if row else {}
 
+    def search_fields_for_chats(self, chat_ids) -> dict[str, dict[str, str]]:
+        """Read scoped result previews for many conversations in batches."""
+        ids = []
+        seen = set()
+        for chat_id in chat_ids if chat_ids is not None else ():
+            if (isinstance(chat_id, str) and chat_id
+                    and chat_id not in seen):
+                seen.add(chat_id)
+                ids.append(chat_id)
+        if not ids:
+            return {}
+        columns = ', '.join(_SEARCH_FIELD_COLUMNS.values())
+        result: dict[str, dict[str, str]] = {}
+        try:
+            connection = self.connection()
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                placeholders = ','.join('?' for _ in chunk)
+                rows = connection.execute(
+                    f"SELECT id, {columns} FROM conversations "
+                    f"WHERE id IN ({placeholders})",
+                    chunk,
+                )
+                for row in rows:
+                    result[str(row["id"])] = {
+                        key: str(row[column] or '')
+                        for key, column in _SEARCH_FIELD_COLUMNS.items()
+                    }
+        except (sqlite3.Error, StorageError) as exc:
+            log.warning(
+                "Could not read conversation search fields: %s", exc)
+        return result
+
     def search_text_for_chat(self, chat_id: str) -> str:
         """Return the persisted search projection for one conversation."""
         if not isinstance(chat_id, str) or not chat_id:

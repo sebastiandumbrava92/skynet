@@ -1,6 +1,5 @@
 """Message-card construction and section rendering."""
 
-from copy import deepcopy
 from datetime import datetime
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -64,6 +64,8 @@ def _context_menu_target(widget):
         return None
     if isinstance(widget, QPlainTextEdit) and not widget.isReadOnly():
         return None
+    if isinstance(widget, QTextEdit) and not widget.isReadOnly():
+        return None
     return widget
 
 
@@ -81,27 +83,23 @@ class MessageContextMenuRouter(QObject):
         self.frame = frame
         self.show_menu = show_menu
 
-    def install(self):
-        self._install(self.frame)
+    def install(self, root=None):
+        self._install(self.frame if root is None else root)
 
     def _install_one(self, widget):
-        if _context_menu_target(widget) is None:
-            return
+        # Follow every widget, including controls that keep their own context
+        # menus, so children materialized beneath either kind of parent are
+        # still discovered. The filter declines context-menu events for the
+        # skipped controls themselves.
         if getattr(widget, "_ctx_menu_router", None) is not self:
             widget.installEventFilter(self)
             widget._ctx_menu_router = self
-        if isinstance(widget, QAbstractScrollArea):
-            # Scroll areas handle context menus through their viewport, and
-            # that forward bypasses event filters on the scroll area itself.
-            viewport = widget.viewport()
-            if (viewport is not None
-                    and getattr(viewport, "_ctx_menu_router", None) is not self
-                    and _context_menu_target(viewport) is not None):
-                viewport.installEventFilter(self)
-                viewport._ctx_menu_router = self
 
     def _install(self, widget):
         self._install_one(widget)
+        # findChildren() includes scroll-area viewports and their descendants.
+        # Qt forwards context-menu events from a viewport to its scroll area,
+        # so the viewport needs its own filter.
         for child in widget.findChildren(QWidget):
             self._install_one(child)
 
@@ -112,7 +110,12 @@ class MessageContextMenuRouter(QObject):
                 # ChildAdded can arrive while a widget is still being
                 # constructed, before its own children (such as the viewport
                 # a text browser handles context menus through) exist.
-                # ChildPolished re-scans once construction is complete.
+                # ChildPolished re-scans once construction is complete, but
+                # repeated polish events must not rescan the same subtree.
+                if event.type() == QEvent.Type.ChildPolished:
+                    if getattr(child, "_ctx_menu_polished", None) is self:
+                        return False
+                    child._ctx_menu_polished = self
                 self._install(child)
             return False
         if event.type() != QEvent.Type.ContextMenu:
@@ -319,15 +322,21 @@ class MessageViewFeature:
         host.set_actions(action_bar)
         return action_bar
 
-    def _install_context_menus(self, frame, chat_id, message_index):
+    def _install_context_menus(self, frame, chat_id, message_index, *, root=None):
         surface = self.surface
+        root = frame if root is None else root
         frame.setToolTip("Right-click for message actions")
-        router = MessageContextMenuRouter(
-            frame,
-            lambda target, position: surface.message_context_menu(
-                target, chat_id, message_index, position))
-        router.install()
-        frame._message_context_menus = router
+        if root is not frame:
+            root.setToolTip("Right-click for message actions")
+        show_menu = (lambda target, position: surface.message_context_menu(
+            target, chat_id, message_index, position))
+        router = getattr(frame, "_message_context_menus", None)
+        if not isinstance(router, MessageContextMenuRouter):
+            router = MessageContextMenuRouter(frame, show_menu)
+            frame._message_context_menus = router
+        else:
+            router.show_menu = show_menu
+        router.install(root)
 
     def _make_turn_summary(self, summary_message, frame, *,
                            context_limit=None, chat_id=None):
@@ -596,8 +605,11 @@ class MessageViewFeature:
                     remove_queued.setObjectName("quiet")
                     remove_queued.setAccessibleName("Remove queued message")
                     remove_queued.setToolTip("Cancel this queued OpenCode prompt")
+                    # Cancel only needs the scalar inbox identifiers. Shallow
+                    # snapshots avoid copying embedded attachment payloads.
+                    cancel_snapshot = dict(message)
                     remove_queued.clicked.connect(
-                        lambda checked=False, value=deepcopy(message):  # noqa: B008
+                        lambda checked=False, value=cancel_snapshot:
                             surface.cancel_inbox_message(value))
                     layout.addWidget(remove_queued, 0, Qt.AlignmentFlag.AlignLeft)
         if role == "user" and message.get("context_files"):
@@ -608,8 +620,14 @@ class MessageViewFeature:
             preview_files = QPushButton("View attached files", frame)
             preview_files.setObjectName("quiet")
             preview_files.setIcon(icon("attach", theme_color("text_muted"), 13))
+            # Strings in attachment snapshots are immutable; copy only the
+            # dictionaries so preview cannot observe later list edits.
+            preview_snapshot = [
+                dict(file) if isinstance(file, dict) else file
+                for file in files
+            ]
             preview_files.clicked.connect(
-                lambda checked=False, files=deepcopy(files):  # noqa: B008
+                lambda checked=False, files=preview_snapshot:
                     surface.view_attached_files(files))
             layout.addWidget(preview_files, 0, Qt.AlignmentFlag.AlignLeft)
         details_text = metrics_text(message.get("metrics") or {})
@@ -824,7 +842,7 @@ class MessageViewFeature:
         action_bar = self._build_actions(frame, message, chat_id, message_index)
         if action_bar is not None:
             layout.addWidget(action_bar)
-            self._install_context_menus(frame, chat_id, message_index)
+        self._install_context_menus(frame, chat_id, message_index)
         frame.setProperty('scrollMessageIndex', message_index)
         frame.setAccessibleName("Agent message")
         if self.reveal is not None:
@@ -918,7 +936,8 @@ class MessageViewFeature:
                     footer_host=footer_host)
                 if action_bar is not None:
                     footer_layout.addWidget(action_bar)
-                    self._install_context_menus(frame, chat_id, message_index)
+                self._install_context_menus(
+                    frame, chat_id, message_index, root=wrapper)
                 layout.addStretch(1)
                 layout.activate()
             deferred.append(build_deferred_tail)
@@ -935,7 +954,9 @@ class MessageViewFeature:
                 footer_host=footer_host)
             if action_bar is not None:
                 footer_layout.addWidget(action_bar)
-                self._install_context_menus(frame, chat_id, message_index)
+            self._install_context_menus(
+                frame, chat_id or live_request.get("chat_id"),
+                message_index, root=wrapper)
             layout.addStretch(1)
         if live_id:
             frame._live_content = content

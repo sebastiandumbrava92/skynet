@@ -350,10 +350,12 @@ class ProductFeature(
     def _redact(self, value):
         return redact(value, [p.get('api_key', '') for p in self.connections])
 
-    def _import_session(self, profile, session, projected, activate=True, follow=True):
+    def _import_session(self, profile, session, projected, activate=True,
+                        follow=True, projection=None):
         return import_session(
             self.conversations, self.host.active_chat_id, self.actions,
-            profile, session, projected, activate=activate, follow=follow)
+            profile, session, projected, activate=activate, follow=follow,
+            projection=projection)
 
 
     def _history_facets_active(self):

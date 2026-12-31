@@ -439,6 +439,60 @@ def test_post_watch_import_is_skipped_when_a_newer_turn_changes_the_chat():
     assert harness.imports == []
 
 
+def test_follow_projects_and_reconciles_in_the_read_worker(monkeypatch):
+    from skynet.providers.opencode import product_sessions
+
+    profile = _profile()
+    chat = _chat(ConversationRepository([]), [
+        _message("user", "go", created=1.0),
+    ])
+    harness = _FollowHarness(chat, profile)
+    harness.session_client_factory = lambda *args: _FakeSessionClient(
+        _session(),
+        [_projected("user", "go", message_id="m1", created=1.0)],
+    )
+    calls = []
+    original = product_sessions.project_session
+
+    def wrapped(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(product_sessions, "project_session", wrapped)
+    harness._follow_current_session()
+
+    assert calls == [True]
+    assert harness.imports
+    _args, kwargs = harness.imports[0]
+    assert kwargs["projection"] is not None
+
+
+def test_import_session_accepts_a_precomputed_projection(monkeypatch):
+    repository = ConversationRepository([])
+    chat = _chat(repository, [
+        _message("user", "go", created=1.0),
+    ])
+    projection = sessions.project_session(
+        _profile(), _session(),
+        [_projected("user", "go", message_id="m1", created=1.0)],
+        existing_messages=list(chat["messages"]),
+        existing_model=chat.get("model", ""),
+        existing_subagents=chat.get("subagents"),
+    )
+
+    def fail(*args, **kwargs):
+        raise AssertionError("projection should not be recomputed")
+
+    monkeypatch.setattr(sessions, "reconcile_session_messages", fail)
+    import_session(
+        repository, None, _Actions(), _profile(), _session(), [],
+        activate=False, follow=False, projection=projection)
+
+    messages = repository.find(chat["id"])["messages"]
+    assert [message.get("server_message_id") for message in messages] == ["m1"]
+    assert messages[0]["content"] == "go"
+
+
 def test_follow_and_attach_forward_proxy_url():
     profile = _profile()
     chat = _chat(ConversationRepository([]), [

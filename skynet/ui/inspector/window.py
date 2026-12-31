@@ -399,11 +399,7 @@ class InspectorWindow(QDialog):
         self.changes.apply_theme()
         self._update_pause_button()
 
-    def search_documents(self):
-        for view in self._all_tab_views():
-            self._sync_tab(view)
-        if getattr(self.graph, "_chat", None) and hasattr(self.graph, "_build_now"):
-            self.graph._build_now()
+    def _collect_search_documents(self, graph_documents=None):
         documents = []
         for view, tab in (
             (self.activity, "Activity"),
@@ -415,10 +411,12 @@ class InspectorWindow(QDialog):
             (self.changes, "Files"),
             (self.context, "Context"),
         ):
-            search = getattr(view, "search_documents", None)
-            if not callable(search):
-                continue
-            for document in search() or []:
+            if view is self.graph and graph_documents is not None:
+                found = graph_documents
+            else:
+                search = getattr(view, "search_documents", None)
+                found = search() if callable(search) else []
+            for document in found or []:
                 if not isinstance(document, dict):
                     continue
                 document = dict(document)
@@ -426,10 +424,26 @@ class InspectorWindow(QDialog):
                 documents.append(document)
         return documents
 
-    def open_search(self):
-        dialog = InspectorSearchDialog(self, self.search_documents())
+    def search_documents(self):
+        for view in self._all_tab_views():
+            self._sync_tab(view)
+        return self._collect_search_documents()
+
+    def _show_search_dialog(self, graph_documents=None):
+        dialog = InspectorSearchDialog(
+            self, self._collect_search_documents(graph_documents))
         dialog.activated.connect(self._activate_search_result)
         dialog.exec()
+
+    def open_search(self):
+        for view in self._all_tab_views():
+            self._sync_tab(view)
+        graph = self.graph
+        prepare = getattr(graph, "search_documents_async", None)
+        if getattr(graph, "_chat", None) and callable(prepare):
+            prepare(self._show_search_dialog)
+        else:
+            self._show_search_dialog()
 
     def _activate_search_result(self, result):
         if not isinstance(result, dict):

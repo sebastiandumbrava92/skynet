@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from datetime import datetime
 
 from PySide6.QtCore import QTimer
@@ -204,15 +203,25 @@ class ChatMessagesMixin:
         if selected_text:
             add("Copy selection",
                 lambda: self.actions.copy_text(selected_text))
-        chat = next((chat for chat in self.chats if chat["id"] == chat_id), None)
-        if chat and 0 <= message_index < len(chat.get("messages", [])):
-            message = chat["messages"][message_index]
+        chat = next(
+            (chat for chat in self.chats
+             if isinstance(chat, dict) and chat.get("id") == chat_id),
+            None)
+        messages = chat.get("messages", []) if chat else []
+        has_message = (
+            isinstance(message_index, int) and not isinstance(message_index, bool)
+            and 0 <= message_index < len(messages))
+        if has_message:
+            message = messages[message_index]
             if selected_text:
                 menu.addSeparator()
             text = final_message_text(message)[0] or message.get("content", "")
             add("Copy message",
                 lambda: self.actions.copy_text(text, "Message copied."))
-            files = deepcopy(message.get("context_files", []))
+            files = [
+                dict(file) if isinstance(file, dict) else file
+                for file in message.get("context_files", [])
+            ]
             if files:
                 add("Preview attached files",
                     lambda: self._view_attached_files(files))
@@ -232,7 +241,9 @@ class ChatMessagesMixin:
                 add("Inspect changes",
                     lambda: self.actions.open_inspector(
                         "Files", focus_message_index=message_index))
-            menu.addSeparator()
+        if chat is not None:
+            if menu.actions() and not menu.actions()[-1].isSeparator():
+                menu.addSeparator()
             add("Copy conversation as Markdown",
                 lambda: self.actions.copy_chat_markdown(chat_id))
         return standardize_context_menu(menu)

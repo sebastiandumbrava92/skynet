@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import Qt
 
 try:  # graphcore is vendored in the repository root.
@@ -158,6 +160,29 @@ class GraphSearchMixin:
             return []
         if self._chat:
             self._build_now(force=True)
+        return self._collect_search_documents()
+
+    def search_documents_async(self, done):
+        """Build the graph off-thread when needed, then collect search entries."""
+        if not GRAPH_AVAILABLE:
+            done([])
+            return
+
+        def finish():
+            try:
+                documents = self._collect_search_documents()
+            except Exception:
+                logging.getLogger(__name__).debug(
+                    "Could not collect graph search documents", exc_info=True)
+                documents = []
+            done(documents)
+
+        if self._chat:
+            self._build_async(force=True, after=finish)
+        else:
+            finish()
+
+    def _collect_search_documents(self):
         graph = self._graph
         if graph is None:
             return []

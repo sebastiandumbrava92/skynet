@@ -11,9 +11,15 @@ def test_window_builds_closes_and_releases_the_profile(qtbot, profile_home):
     window.show()
     qtbot.wait(50)
 
+    from skynet.app.task_runner import io_pool_threads
+
     assert window.shell_feature.current_page == "Dashboard"
     assert window.chat_page_feature.composer is not None
     assert window.chat_page_feature.chat_scroll is not None
+    assert window.pool.max_threads == io_pool_threads()
+    assert window.subagent_pool.max_threads == io_pool_threads()
+    assert window.read_pool.max_threads == io_pool_threads(
+        minimum=4, maximum=12)
 
     window._quit_requested = True
     assert window.close()

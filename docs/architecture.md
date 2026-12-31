@@ -98,6 +98,18 @@ files, and the PyInstaller spec collects its submodules. Ruff excludes the
 directory because it keeps its upstream formatting and lint baseline. There is
 no `graph` extra, sibling checkout, or runtime package-index lookup.
 
+## Python control API
+
+`SkynetWindow` creates an `OrchestrationBridge` over the chat `Stage` and a
+`ControlServer` listening on the profile's local control endpoint
+(`control.sock` on POSIX, a loopback token file on platforms without Unix
+sockets). The endpoint is removed when the window closes. External Python
+scripts use `skynet.control.SkynetClient` (also exported as
+`skynet.SkynetClient`) to send JSON requests over that endpoint. Requests are
+marshalled onto the GUI thread through the bridge, so Python-controlled work
+appears and streams exactly like manual chat work. The orchestration surface is
+not attached to provider workers or exposed as model-facing tools.
+
 ## Chat and provider flow
 
 1. The composer submits text, attachments, and context files through the chat
@@ -165,6 +177,20 @@ and does not call the session import path.
 Writes are atomic and use private file modes. Configuration normalization lives
 in `skynet.settings` and is Qt-free so malformed or older profiles can be
 validated without a display.
+
+### Background work and task pools
+
+`SkynetWindow` owns two `TaskRunner` pools. Both are sized for blocking I/O
+(provider streams, speech sockets, file and history reads, and subagent
+followers) rather than for CPU-bound work, so their thread limits are not left
+at Qt's core-count default. `pool` carries chat workers and short background
+reads; `subagent_pool` isolates long-lived subagent followers so they cannot
+starve the main pool. Long-running runnables still need cooperative
+cancellation because a `QThreadPool` cannot stop work that has already started.
+Python threads outside the Qt pools are created through
+`skynet.platform.tasks.spawn`; long-lived service threads such as the save
+coordinator opt out of global shutdown tracking because their owner has an
+explicit stop/flush/join contract.
 
 ### Shutdown and history maintenance
 

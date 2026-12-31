@@ -75,7 +75,6 @@ class ChatRuntimeFeature(
         self.parent = parent or host
         self.host = host
         self.actions = actions
-        self.orchestration_bridge = None
         self.settings = pick(settings, host, "settings", {})
         self.connections = pick(connections, host, "connections", [])
         self.chats = pick(chats, host, "chats", [])

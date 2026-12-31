@@ -33,6 +33,71 @@ _HISTORY_MATCH_MODES = (
 )
 
 
+def _preview_from_fields(fields, query, scopes, mode):
+    """Build one match snippet from already-resolved search field text."""
+    if not fields:
+        return ""
+    terms = search_terms(query, mode)
+    labels = {key: title for key, title, _icon in _HISTORY_SEARCH_SCOPES}
+    for key in search_scopes(scopes):
+        text = re.sub(r"\s+", " ", str(fields.get(key) or ""))
+        positions = [text.find(re.sub(r"\s+", " ", term)) for term in terms]
+        positions = [position for position in positions if position >= 0]
+        if positions:
+            start = max(0, min(positions) - 45)
+            snippet = text[start:start + 180]
+            return (f"{labels[key]}: " + ("…" if start else "") + snippet
+                    + ("…" if start + len(snippet) < len(text) else ""))
+    return ""
+
+
+def _search_history_snapshot(query, advanced, fields, mode, loaded_fields,
+                             search_chat_ids, search_fields_for_chat,
+                             search_fields_for_chats=None):
+    """Resolve a history query without touching Qt widgets.
+
+    ``loaded_fields`` is a snapshot of materialized transcripts captured on
+    the GUI thread; the database projections are resolved on the worker
+    thread through the per-thread SQLite connection.
+    """
+    matching = set()
+    if callable(search_chat_ids):
+        matching.update(
+            search_chat_ids(query, fields=fields, mode=mode)
+            if advanced else search_chat_ids(query))
+    match_fields = {}
+    for chat_id, projections in loaded_fields:
+        # The loaded transcript is newer than the saved index. It must be
+        # authoritative for removals as well as newly added matches.
+        matching.discard(chat_id)
+        matches = (search_fields_match(projections, query, fields, mode)
+                   if advanced else query in projections.get("all", ""))
+        if matches:
+            matching.add(chat_id)
+            match_fields[chat_id] = projections
+    scopes = search_scopes(fields)
+    needed = [
+        chat_id for chat_id in matching
+        if chat_id not in match_fields
+    ]
+    fetched = {}
+    if needed:
+        if callable(search_fields_for_chats):
+            fetched = search_fields_for_chats(needed) or {}
+        elif callable(search_fields_for_chat):
+            for chat_id in needed:
+                fetched[chat_id] = search_fields_for_chat(chat_id)
+    previews = {}
+    for chat_id in matching:
+        fields_for_chat = match_fields.get(chat_id)
+        if fields_for_chat is None:
+            fields_for_chat = fetched.get(chat_id)
+        previews[chat_id] = (
+            _preview_from_fields(fields_for_chat, query, scopes, mode)
+            if fields_for_chat else "")
+    return matching, previews, match_fields
+
+
 class HistorySearchMixin:
     """Search and filter behavior shared with :class:`HistoryFeature`."""
 
@@ -173,7 +238,9 @@ class HistorySearchMixin:
                 self._history_match_fields[chat_id] = projections
         return matching
 
-    def _history_match_preview(self, chat_id, query):
+    def _history_match_preview(self, chat_id, query, previews=None):
+        if previews is not None and chat_id in previews:
+            return previews[chat_id]
         fields = self._history_match_fields.get(chat_id)
         if fields is None and callable(self.search_fields_for_chat):
             fields = self.search_fields_for_chat(chat_id)
@@ -182,18 +249,7 @@ class HistorySearchMixin:
             return ""
         scopes = self._advanced_search_fields() if self._advanced_search_active() else None
         mode = self._advanced_search_mode() if self._advanced_search_active() else "phrase"
-        terms = search_terms(query, mode)
-        labels = {key: title for key, title, _icon in _HISTORY_SEARCH_SCOPES}
-        for key in search_scopes(scopes):
-            text = re.sub(r"\s+", " ", str(fields.get(key) or ""))
-            positions = [text.find(re.sub(r"\s+", " ", term)) for term in terms]
-            positions = [position for position in positions if position >= 0]
-            if positions:
-                start = max(0, min(positions) - 45)
-                snippet = text[start:start + 180]
-                return (f"{labels[key]}: " + ("…" if start else "") + snippet
-                        + ("…" if start + len(snippet) < len(text) else ""))
-        return ""
+        return _preview_from_fields(fields, query, scopes, mode)
 
     @staticmethod
     def _status_is_running(status):
@@ -220,8 +276,66 @@ class HistorySearchMixin:
         widget = getattr(host, "history_list", None)
         if widget is None:
             return
+        generation = getattr(self, "_history_search_generation", 0) + 1
+        self._history_search_generation = generation
+        pending = getattr(self, "_history_search_job", None)
+        if pending is not None:
+            cancel = getattr(pending, "cancel", None)
+            if callable(cancel):
+                cancel()
+            self._history_search_job = None
+        if not query:
+            self._apply_history_filter(query, set())
+            return
+        run_read = getattr(self, "run_read", None)
+        if not callable(run_read):
+            matching_ids = self._matching_chat_ids(query)
+            self._apply_history_filter(query, matching_ids)
+            return
+        advanced = self._advanced_search_active()
+        fields = self._advanced_search_fields() if advanced else None
+        mode = self._advanced_search_mode() if advanced else "phrase"
+        loaded_fields = []
+        for chat in self.chats:
+            if not isinstance(chat, dict):
+                continue
+            projections = self._loaded_search_fields(chat)
+            if projections is not None:
+                loaded_fields.append((chat.get("id"), projections))
+        search_chat_ids = self.search_chat_ids
+        search_fields_for_chat = self.search_fields_for_chat
+        search_fields_for_chats = getattr(
+            self, "search_fields_for_chats", None)
+
+        def operation():
+            return _search_history_snapshot(
+                query, advanced, fields, mode, loaded_fields,
+                search_chat_ids, search_fields_for_chat,
+                search_fields_for_chats)
+
+        def ready(result):
+            if generation != getattr(self, "_history_search_generation", None):
+                return
+            self._history_search_job = None
+            matching_ids, previews, match_fields = result
+            self._history_match_fields = dict(match_fields)
+            self._apply_history_filter(query, matching_ids, previews)
+
+        def failed(_message):
+            if generation != getattr(self, "_history_search_generation", None):
+                return
+            self._history_search_job = None
+            matching_ids = self._matching_chat_ids(query)
+            self._apply_history_filter(query, matching_ids)
+
+        self._history_search_job = run_read(operation, ready, failed)
+
+    def _apply_history_filter(self, query, matching_ids, previews=None):
+        host = self._host
+        widget = getattr(host, "history_list", None)
+        if widget is None:
+            return
         chat_map = {chat["id"]: chat for chat in self.chats}
-        matching_ids = self._matching_chat_ids(query) if query else set()
         filter_key = getattr(host, "history_filter", "all")
         for index in range(widget.count()):
             item = widget.item(index)
@@ -238,7 +352,8 @@ class HistorySearchMixin:
             matches = bool(chat) and matches and filter_ok and self.actions.history_scope_matches(chat)
             item.setHidden(not matches)
             item.setData(HISTORY_SEARCH_PREVIEW_ROLE,
-                         self._history_match_preview(chat_id, query) if query and matches else None)
+                         self._history_match_preview(chat_id, query, previews)
+                         if query and matches else None)
         grouped = not query and str(self.settings.get("history_sort", "newest")) == "newest"
         widget.setProperty("grouped", grouped)
         last_group = None

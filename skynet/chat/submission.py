@@ -263,22 +263,13 @@ class ChatSubmissionMixin:
             messages = self._messages_for_request(chat)
             tool_policy = dict(self.settings.get("agent_tool_policy", {}))
             tool_policy["allowed_tools"] = self.actions.allowed_tools_for_project(chat.get("project_root", ""))
-            bridge = getattr(self, "orchestration_bridge", None)
-            app_origin = None
-            if bridge is not None:
-                app_origin = {
-                    "kind": "agent",
-                    "chat_id": str(chat.get("id") or ""),
-                    "request_id": request_id,
-                }
             worker = APIWorker(profile, "chat", request_id, model, messages,
                                thinking, float(self.settings.get("temperature", 0.7)),
                                project_root=chat.get("project_root", ""),
                                tools_enabled=bool(self.settings.get("project_tools_enabled", True)),
                                tool_policy=tool_policy,
                                request_timeout=int(self.settings.get("request_timeout", 180)),
-                               proxy_url=str(self.settings.get("proxy_url", "")),
-                               app_tools=bridge, app_origin=app_origin)
+                               proxy_url=str(self.settings.get("proxy_url", "")))
         worker.signals.form_requested.connect(self.form_requested)
         worker.signals.form_updated.connect(self.form_updated)
         worker.signals.phase.connect(self.request_phase)

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from skynet.settings import (
     motion_intensity_factor,
+    normalize_glyph_color,
+    normalize_glyph_effect,
+    normalize_highlight,
+    normalize_motion_color,
     normalize_motion_intensity,
     normalize_stream,
     pace_factor,
@@ -23,6 +27,7 @@ MOTION_SETTING_KEYS = frozenset({
     "chat_output_highlight_color",
     "chat_output_highlight_strength",
     "chat_output_glyph_effect",
+    "chat_output_glyph_color",
 })
 
 _MOTION_LEVELS = frozenset({"full", "subtle", "off"})
@@ -30,6 +35,16 @@ _MOTION_LEVELS = frozenset({"full", "subtle", "off"})
 # Cap the entrance snapshot so very tall responses animate only the visible
 # slice instead of the whole widget.
 _DEFAULT_ENTER_REGION_PX = 2000
+
+
+def _highlight_strength(value) -> float:
+    if isinstance(value, bool):
+        value = 100 if value else 0
+    try:
+        percent = float(100 if value is None else value)
+    except (TypeError, ValueError):
+        percent = 100.0
+    return max(0.0, min(1.0, percent / 100.0))
 
 
 def resolve_motion(settings) -> ResolvedMotion:
@@ -78,11 +93,15 @@ def resolve_motion(settings) -> ResolvedMotion:
         interface_enabled=True,
         intensity=intensity,
         intensity_level=intensity_level,
-        highlight="none",
-        highlight_color="accent",
-        highlight_strength=0,
-        glyph_effect="none",
-        glyph_color="accent",
+        highlight=normalize_highlight(values.get("chat_output_highlight")),
+        highlight_color=normalize_motion_color(
+            values.get("chat_output_highlight_color")),
+        highlight_strength=_highlight_strength(
+            values.get("chat_output_highlight_strength")),
+        glyph_effect=normalize_glyph_effect(
+            values.get("chat_output_glyph_effect")),
+        glyph_color=normalize_glyph_color(
+            values.get("chat_output_glyph_color")),
         pace=pace_factor(values.get("chat_output_motion_pace")),
         stream=normalize_stream(values.get("chat_output_motion_stream")),
         max_chars=2000,

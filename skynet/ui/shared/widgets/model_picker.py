@@ -4,6 +4,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QFrame,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -139,24 +140,31 @@ class ModelPicker(ChatSelector):
 
     def showPopup(self):
         popup = QDialog(self, Qt.WindowType.Popup)
-        popup.setObjectName('modelPopup')
+        popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         popup.setMinimumWidth(max(420, self.width()))
-        layout = QVBoxLayout(popup)
+        shell = QVBoxLayout(popup)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+        surface = QFrame(popup)
+        surface.setObjectName('modelPopup')
+        surface.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        shell.addWidget(surface)
+        layout = QVBoxLayout(surface)
         layout.setContentsMargins(10, 10, 10, 10)
-        search = QLineEdit(popup)
+        search = QLineEdit(surface)
         search.setObjectName('modelPopupSearch')
         search.setPlaceholderText('Search models or connections')
         search.setClearButtonEnabled(True)
         search.setAccessibleName('Search models or connections')
         layout.addWidget(search)
-        results = QListWidget(popup)
+        results = QListWidget(surface)
         results.setObjectName('modelPopupResults')
         results.setAccessibleName('Available models')
         results.setMinimumHeight(280)
         results.setItemDelegate(_ModelPopupDelegate(results))
         layout.addWidget(results)
         _SearchKeys(search, results)
-        empty = QLabel('No models found. Refresh models in Settings → Providers.')
+        empty = QLabel('No models found. Refresh models in Settings → Providers.', surface)
         empty.setWordWrap(True)
         layout.addWidget(empty)
         rows = self.popup_entries()

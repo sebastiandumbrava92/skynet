@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Signal
 
 from skynet.platform.memory import trim_allocator
 from skynet.platform.perf import perf_span
+from skynet.platform.tasks import spawn
 
 log = logging.getLogger(__name__)
 
@@ -55,20 +56,16 @@ class SaveCoordinator(QObject):
         self._last_error = ""
         self._secure_warning_active = False
         store._save_coordinator = self
-        self._thread = threading.Thread(
-            target=self._run, name="skynet-config-writer", daemon=True
-        )
-        self._thread.start()
+        self._thread = spawn(
+            self._run, name="skynet-config-writer", track=False)
 
     def submit(self, snapshot):
         with self._condition:
             if self._closing:
                 return
             if not self._thread.is_alive():
-                self._thread = threading.Thread(
-                    target=self._run, name="skynet-config-writer", daemon=True
-                )
-                self._thread.start()
+                self._thread = spawn(
+                    self._run, name="skynet-config-writer", track=False)
             self._pending = snapshot
             self._condition.notify()
 

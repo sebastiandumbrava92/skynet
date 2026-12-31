@@ -79,6 +79,8 @@ class HistoryFeature(
         search_chat_ids=None,
         search_text_for_chat=None,
         search_fields_for_chat=None,
+        search_fields_for_chats=None,
+        run_read=None,
     ):
         self._host, self.actions = host, actions or HostPageActions(host)
         self.settings = pick(settings, host, "settings", {})
@@ -98,8 +100,12 @@ class HistoryFeature(
         self.search_chat_ids = search_chat_ids
         self.search_text_for_chat = search_text_for_chat
         self.search_fields_for_chat = search_fields_for_chat
+        self.search_fields_for_chats = search_fields_for_chats
+        self.run_read = run_read if callable(run_read) else None
         self._history_match_fields: dict[str, Any] = {}
         self._history_search_cache: dict[str, Any] = {}
+        self._history_search_generation = 0
+        self._history_search_job = None
         changed = getattr(self.settings_service, "changed", None)
         if changed is not None:
             changed.connect(self._history_setting_changed)
@@ -468,14 +474,11 @@ class HistoryFeature(
 
     def _update_history_row(self, item, chat):
         title = chat.get("title", "New chat")
-        item.setText(title)
         metadata, full_metadata = self._history_metadata(chat)
         status = self.actions.chat_job_status(chat.get("id", ""))
-        item.setData(HISTORY_STATUS_ROLE, status)
         if status:
             metadata = f"{status}  ·  {metadata}" if metadata else status
             full_metadata = f"Status: {status}\n{full_metadata}"
-        item.setData(Qt.ItemDataRole.UserRole + 1, metadata)
         preview = chat.get("preview")
         if not isinstance(preview, str):
             preview = ""
@@ -487,10 +490,21 @@ class HistoryFeature(
                         preview = re.sub(
                             r"\s+", " ", str(message["content"])).strip()
                         break
+        updated = chat.get("updated", 0)
+        favorite = bool(chat.get("favorite"))
+        signature = (
+            title, metadata, full_metadata, status, preview, updated, favorite)
+        signature_role = Qt.ItemDataRole.UserRole + 9
+        if item.data(signature_role) == signature:
+            return
+        item.setText(title)
+        item.setData(HISTORY_STATUS_ROLE, status)
+        item.setData(Qt.ItemDataRole.UserRole + 1, metadata)
         item.setData(Qt.ItemDataRole.UserRole + 2, preview)
-        item.setData(Qt.ItemDataRole.UserRole + 4, chat.get("updated", 0))
-        item.setData(Qt.ItemDataRole.UserRole + 5, bool(chat.get("favorite")))
+        item.setData(Qt.ItemDataRole.UserRole + 4, updated)
+        item.setData(Qt.ItemDataRole.UserRole + 5, favorite)
         item.setToolTip(full_metadata)
+        item.setData(signature_role, signature)
 
     def _update_history_filter_counts(self, query="", matching_ids=None):
         host = self._host

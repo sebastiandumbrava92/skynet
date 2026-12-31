@@ -109,3 +109,163 @@ def test_history_search_haystack_falls_back_to_metadata_without_index():
     assert "/work/demo" in haystack
     assert "llama3" in haystack
     assert "local title" in haystack
+
+
+def _async_history(chats, matching=None):
+    from PySide6.QtCore import Qt
+
+    from skynet.ui.shared.widgets.conversation_list import (
+        HISTORY_SEARCH_PREVIEW_ROLE,
+    )
+
+    class _Item:
+        def __init__(self, chat_id):
+            self.values = {Qt.ItemDataRole.UserRole: chat_id}
+            self.hidden = True
+
+        def data(self, role):
+            return self.values.get(role)
+
+        def setData(self, role, value):
+            self.values[role] = value
+
+        def setHidden(self, hidden):
+            self.hidden = hidden
+
+    class _Widget:
+        def __init__(self, rows):
+            self._items = [_Item(chat["id"]) for chat in rows]
+            self.properties = {}
+
+        def count(self):
+            return len(self._items)
+
+        def item(self, index):
+            return self._items[index]
+
+        def setProperty(self, key, value):
+            self.properties[key] = value
+
+        def itemDelegate(self):
+            return object()
+
+        def doItemsLayout(self):
+            pass
+
+        def viewport(self):
+            return type("Viewport", (), {"update": lambda self: None})()
+
+    class _Actions:
+        @staticmethod
+        def chat_job_status(_chat_id):
+            return ""
+
+        @staticmethod
+        def history_scope_matches(_chat):
+            return True
+
+    class _Recents:
+        @staticmethod
+        def contains(_chat_id):
+            return False
+
+    class _Host:
+        def __init__(self, rows):
+            self.history_list = _Widget(rows)
+            self.history_filter = "all"
+
+    class _Job:
+        def __init__(self, operation, ready, error):
+            self.operation = operation
+            self.ready = ready
+            self.error = error
+            self.cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    class _AsyncHistory(_DummyHistory):
+        def __init__(self, rows):
+            super().__init__(rows, matching=matching)
+            self._host = _Host(rows)
+            self.actions = _Actions()
+            self.recents = _Recents()
+            self.jobs = []
+            self.run_read = self._run_read
+            self._history_search_generation = 0
+            self._history_search_job = None
+
+        def _run_read(self, operation, ready, error):
+            job = _Job(operation, ready, error)
+            self.jobs.append(job)
+            return job
+
+        @staticmethod
+        def _update_history_filter_counts(*_args, **_kwargs):
+            return None
+
+    history = _AsyncHistory(chats)
+    history.search_chat_ids = (
+        lambda query, **kwargs: {"c2"} if "deploy" in query else set())
+    return history, HISTORY_SEARCH_PREVIEW_ROLE
+
+
+def test_async_history_search_runs_worker_and_drops_stale_results():
+    chats = [
+        _chat("c1", "Alpha", content="hello"),
+        _chat("c2", "Beta", content="world"),
+    ]
+    lazy = type("Lazy", (), {"_lazy_messages": True, "loaded": False})()
+    for chat in chats:
+        chat["messages"] = lazy
+    history, preview_role = _async_history(chats)
+
+    history._filter_chats("other")
+    stale = history.jobs[-1]
+    history._filter_chats("deploy")
+    current = history.jobs[-1]
+    assert stale.cancelled
+    assert len(history.jobs) == 2
+
+    stale.ready(stale.operation())
+    items = history._host.history_list._items
+    assert all(item.hidden for item in items)
+    assert items[1].data(preview_role) is None
+
+    current.ready(current.operation())
+    assert items[0].hidden
+    assert not items[1].hidden
+    preview = items[1].data(preview_role)
+    assert preview.startswith("User input:")
+    assert "indexed deploy text" in preview
+
+
+def test_async_history_search_batches_preview_field_queries():
+    chats = [_chat("c1", "Alpha"), _chat("c2", "Beta")]
+    lazy = type("Lazy", (), {"_lazy_messages": True, "loaded": False})()
+    for chat in chats:
+        chat["messages"] = lazy
+    history, preview_role = _async_history(chats)
+    requested = []
+
+    def batch(ids):
+        requested.append(list(ids))
+        return {
+            chat_id: {"all": "deploy text", "user": "deploy text"}
+            for chat_id in ids
+        }
+
+    history.search_fields_for_chats = batch
+
+    def fail_single(_chat_id):
+        raise AssertionError("preview fields must be fetched in one batch")
+
+    history.search_fields_for_chat = fail_single
+    history._filter_chats("deploy")
+    job = history.jobs[-1]
+    job.ready(job.operation())
+
+    assert requested == [["c2"]]
+    item = history._host.history_list._items[1]
+    assert not item.hidden
+    assert "deploy text" in item.data(preview_role)

@@ -589,26 +589,35 @@ def _server_task_turn(extras, ordinal):
     )
 
 
-def build_activity(chat, request=None, request_id=None, server_tasks=None):
+def build_activity(chat, request=None, request_id=None, server_tasks=None, *,
+                   completed_turns=None):
     """Build chronological activity turns for one chat.
 
     Existing assistant messages supply completed turns.  ``request`` supplies
     the in-flight turn.  Server shell tasks are appended only when they cannot be
     correlated with a stored shell event, so the dashboard does not duplicate
-    commands that already appear in the transcript.
+    commands that already appear in the transcript. ``completed_turns`` lets a
+    caller reuse the already-built persisted turns when only the live request
+    or server tasks changed.
     """
     chat = chat if isinstance(chat, dict) else {}
     messages = [message for message in chat.get("messages") or []
                 if isinstance(message, dict)]
     turns = []
-    ordinal = 0
-    for index, message in enumerate(messages):
-        if message.get("role") != "assistant":
-            continue
-        ordinal += 1
-        turn = _message_turn(messages, index, ordinal)
-        if turn.entries:
-            turns.append(turn)
+    if completed_turns is None:
+        ordinal = 0
+        for index, message in enumerate(messages):
+            if message.get("role") != "assistant":
+                continue
+            ordinal += 1
+            turn = _message_turn(messages, index, ordinal)
+            if turn.entries:
+                turns.append(turn)
+    else:
+        turns = list(completed_turns)
+        ordinal = sum(
+            1 for message in messages
+            if message.get("role") == "assistant")
     active_id = request_id or ""
     if isinstance(request, Mapping) and request.get("tool_events"):
         ordinal += 1

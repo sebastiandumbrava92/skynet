@@ -406,6 +406,9 @@ class SkynetStore:
     def search_fields_for_chat(self, chat_id: str) -> dict[str, str]:
         return self._history.search_fields_for_chat(chat_id)
 
+    def search_fields_for_chats(self, chat_ids) -> dict[str, dict[str, str]]:
+        return self._history.search_fields_for_chats(chat_ids)
+
     def search_text_for_chat(self, chat_id: str) -> str:
         """Return one conversation's persisted search projection."""
         return self._history.search_text_for_chat(chat_id)

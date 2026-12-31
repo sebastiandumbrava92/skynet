@@ -35,6 +35,8 @@ class HistoryItemDelegate(QStyledItemDelegate):
         self.cards = cards
         self.flat = flat
         self.search_query = ''
+        self._search_query_folded = ''
+        self._font_cache = {}
         self._spinner_phase = 0
         self._active_status = None
         self._bound_model = None
@@ -71,8 +73,39 @@ class HistoryItemDelegate(QStyledItemDelegate):
 
     def set_search_query(self, query):
         self.search_query = str(query or '').strip()
+        self._search_query_folded = self.search_query.casefold()
         if self.parent():
             self.parent().viewport().update()
+
+    def _styled_font(self, base_font, pixel_size, weight=None,
+                     letter_spacing=0.0):
+        """Return cached font and metrics for one painted text role.
+
+        History rows repaint on scroll and while any conversation is running.
+        Constructing a QFont and QFontMetrics inside paint() for every title,
+        preview, metadata, and group line is measurable in that loop, so key
+        the derived styles by the widget font and reuse them.
+        """
+        key = (
+            base_font.key(),
+            int(pixel_size),
+            weight,
+            round(float(letter_spacing), 2),
+        )
+        cached = self._font_cache.get(key)
+        if cached is None:
+            font = QFont(base_font)
+            font.setPixelSize(int(pixel_size))
+            if weight is not None:
+                font.setWeight(weight)
+            if letter_spacing:
+                font.setLetterSpacing(
+                    QFont.SpacingType.AbsoluteSpacing, float(letter_spacing))
+            cached = (font, QFontMetrics(font))
+            if len(self._font_cache) >= 64:
+                self._font_cache.clear()
+            self._font_cache[key] = cached
+        return cached
 
     def _has_active_status(self):
         model = self._bind_model()
@@ -93,12 +126,14 @@ class HistoryItemDelegate(QStyledItemDelegate):
         if self.parent():
             self.parent().viewport().update()
 
-    def _paint_text(self, painter, rect, text, font, text_color, query=''):
+    def _paint_text(self, painter, rect, text, font, text_color, query='',
+                    metrics=None):
         painter.setFont(font)
-        metrics = QFontMetrics(font)
+        if metrics is None:
+            metrics = QFontMetrics(font)
         elided = metrics.elidedText(str(text), Qt.TextElideMode.ElideRight, rect.width())
         if query:
-            index = elided.casefold().find(query.casefold())
+            index = elided.casefold().find(self._search_query_folded or query.casefold())
             if index >= 0:
                 prefix = metrics.horizontalAdvance(elided[:index])
                 width = metrics.horizontalAdvance(elided[index:index + len(query)])
@@ -161,17 +196,16 @@ class HistoryItemDelegate(QStyledItemDelegate):
         if not self.compact:
             expanded = self.cards or self.flat
             if group:
-                group_font = QFont(styled.font)
-                group_font.setPixelSize(12 if expanded else 10)
-                group_font.setWeight(QFont.Weight.DemiBold)
-                group_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0 if expanded else 0.8)
+                group_font, group_metrics = self._styled_font(
+                    styled.font, 12 if expanded else 10,
+                    QFont.Weight.DemiBold, 0 if expanded else 0.8)
                 painter.setFont(group_font)
                 painter.setPen(QColor(color("text_muted" if expanded else "text_faint")))
                 painter.drawText(QRect(content.left() + 5, content.top(), content.width(), 18),
                                  Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                                  str(group) if expanded else str(group).upper())
                 if expanded:
-                    line_start = content.left() + QFontMetrics(group_font).horizontalAdvance(str(group)) + 18
+                    line_start = content.left() + group_metrics.horizontalAdvance(str(group)) + 18
                     painter.setPen(QColor(color('border')))
                     painter.drawLine(line_start, content.top() + 9, content.right(), content.top() + 9)
                 content.setTop(content.top() + (32 if expanded else 24))
@@ -225,9 +259,8 @@ class HistoryItemDelegate(QStyledItemDelegate):
                                   title_rect.width(),
                                   max(13, content.height() - title_height - (18 if preview else 2)))
 
-        title_font = QFont(styled.font)
-        title_font.setPixelSize(12 if self.compact else 14)
-        title_font.setWeight(QFont.Weight.DemiBold)
+        title_font, title_metrics = self._styled_font(
+            styled.font, 12 if self.compact else 14, QFont.Weight.DemiBold)
         if favorite:
             star_size = 11 if self.compact else 13
             star_rect = QRect(title_rect.right() - star_size,
@@ -236,15 +269,15 @@ class HistoryItemDelegate(QStyledItemDelegate):
             painter.drawPixmap(star_rect, icon_pixmap("star", star_size, color("warning")))
             title_rect.setRight(star_rect.left() - 7)
         self._paint_text(painter, title_rect, title, title_font,
-                         QColor(color("text")), self.search_query)
+                         QColor(color("text")), self.search_query,
+                         metrics=title_metrics)
         if not self.compact and preview:
-            preview_font = QFont(styled.font)
-            preview_font.setPixelSize(12)
+            preview_font, preview_metrics = self._styled_font(styled.font, 12)
             self._paint_text(painter, preview_rect, preview, preview_font,
-                             QColor(color("text_muted")), self.search_query)
+                             QColor(color("text_muted")), self.search_query,
+                             metrics=preview_metrics)
 
-        metadata_font = QFont(styled.font)
-        metadata_font.setPixelSize(11)
+        metadata_font, metadata_metrics = self._styled_font(styled.font, 11)
         painter.setFont(metadata_font)
         if active:
             diameter = 11
@@ -260,6 +293,6 @@ class HistoryItemDelegate(QStyledItemDelegate):
             metadata_color = QColor(color("text_faint"))
         painter.setPen(metadata_color)
         painter.drawText(metadata_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                         QFontMetrics(metadata_font).elidedText(
+                         metadata_metrics.elidedText(
                              metadata, Qt.TextElideMode.ElideRight, metadata_rect.width()))
 

@@ -7,11 +7,15 @@ host. It does not own widgets or transport.
 import logging
 import time
 import uuid
+from copy import deepcopy
+from dataclasses import dataclass
 
 from skynet.domain.chat_data import tool_events_for_message
 from skynet.providers.opencode.common import (
+    OPENCODE_TOOL_KINDS,
     apply_shell_notification,
     apply_subagent_notification,
+    normalize_shell_metadata,
     shell_id_from,
     subagent_child_id,
     synthetic_shell_notification,
@@ -235,7 +239,66 @@ def _assistant_metrics(tokens):
     return metrics
 
 
-def _project_message(source, role, profile, model, directory, actions):
+def projected_tool(part, root):
+    """Project one server tool part into Skynet's tool-event shape."""
+    part = part if isinstance(part, dict) else {}
+    state = part.get('state')
+    state = state if isinstance(state, dict) else {}
+    name = part.get('name')
+    name = name if isinstance(name, str) and name else 'tool'
+    kind = OPENCODE_TOOL_KINDS.get(name, 'tool')
+    metadata = state.get('metadata')
+    metadata = deepcopy(metadata) if isinstance(metadata, dict) else {}
+    arguments = state.get('input') if isinstance(state.get('input'), dict) else {}
+    output = state.get('content') or []
+    if isinstance(output, list):
+        output = '\n'.join(
+            str(item.get('text', '')) for item in output
+            if isinstance(item, dict))
+    elif not isinstance(output, str):
+        output = str(output)
+    if state.get('error'):
+        error = state['error']
+        output = (str(error.get('message') or error)
+                  if isinstance(error, dict) else str(error))
+    if kind in ('file_edit', 'read'):
+        metadata.setdefault(
+            'file',
+            arguments.get('filePath') or arguments.get('path')
+            or arguments.get('file', ''))
+    if kind == 'shell':
+        metadata = normalize_shell_metadata(metadata)
+        metadata.setdefault('command', arguments.get('command', ''))
+        metadata.setdefault('output', output)
+        metadata.setdefault('cwd', root)
+    if kind == 'subagent':
+        child_id = subagent_child_id(metadata)
+        if child_id:
+            metadata['child_session_id'] = child_id
+        status = metadata.get('status')
+        if not (isinstance(status, str) and status):
+            status = ('failed' if state.get('status') == 'error'
+                      else state.get('status') or 'completed')
+        metadata['child_status'] = status
+    event_state = ('failed' if state.get('status') == 'error'
+                   else state.get('status', 'completed'))
+    if (kind == 'shell'
+            and str(metadata.get('status') or '').strip().lower() == 'running'
+            and metadata.get('shell_id')):
+        event_state = 'background'
+    return {
+        'id': str(part.get('id') or uuid.uuid4()),
+        'kind': kind,
+        'name': name,
+        'arguments': arguments,
+        'metadata': metadata,
+        'output': output,
+        'project_root': root,
+        'state': event_state,
+    }
+
+
+def _project_message(source, role, profile, model, directory):
     source_id = str(source.get('id') or '')
     source_parts = source.get('content')
     if not isinstance(source_parts, list):
@@ -267,7 +330,7 @@ def _project_message(source, role, profile, model, directory, actions):
                 else:
                     content_parts.append(text)
             elif part_type == 'tool':
-                event = actions.projected_tool(part, directory)
+                event = projected_tool(part, directory)
                 tools.append(event)
                 _append_tool(steps, event, started, finished, source_id)
         content = '\n'.join(content_parts)
@@ -410,25 +473,32 @@ def _merge_subagent_summaries(existing, messages):
     return merged, changed
 
 
-def import_session(conversations, active_chat_id, actions, profile, session,
-                   projected, activate=True, follow=True):
-    """Project server messages into a conversation and optionally activate it."""
+@dataclass(frozen=True)
+class SessionProjection:
+    """Pure projection and reconciliation result ready for GUI application."""
+
+    model: str
+    messages: list[dict]
+    subagents: dict
+    subagents_changed: bool
+
+
+def project_session(profile, session, projected, *,
+                    existing_messages=(), existing_model='',
+                    existing_subagents=None):
+    """Project and reconcile one server session without touching Qt."""
     cid = session.get('id') if isinstance(session, dict) else None
     if not isinstance(cid, str) or not cid:
-        return
-    chat = conversations.find_session(cid, profile['id'])
-    if chat and actions.request_for_chat(chat['id'])[0]:
-        if activate:
-            actions.load_chat(chat['id'])
-        return
+        return None
     model = (_session_model(session, {})
-             or (chat.get('model') if chat else '')
+             or existing_model
              or _session_model(session, profile))
     messages = []
     shell_events = {}
     subagent_events = {}
     location_data = session.get('location')
-    directory = location_data.get('directory', '') if isinstance(location_data, dict) else ''
+    directory = (location_data.get('directory', '')
+                 if isinstance(location_data, dict) else '')
     for source in projected:
         if not isinstance(source, dict):
             continue
@@ -452,7 +522,8 @@ def import_session(conversations, active_chat_id, actions, profile, session,
                 continue
             subagent = synthetic_subagent_notification(source)
             if subagent is not None:
-                for event, _step in subagent_events.get(subagent['child_id'], []):
+                for event, _step in subagent_events.get(
+                        subagent['child_id'], []):
                     apply_subagent_notification(event, subagent)
                 continue
             continue
@@ -467,13 +538,12 @@ def import_session(conversations, active_chat_id, actions, profile, session,
         if role not in ('user', 'assistant'):
             continue
         message = _project_message(
-            source, role, profile, model, directory, actions)
+            source, role, profile, model, directory)
         messages.append(message)
         _register_shell_events(shell_events, message)
         _register_subagent_events(subagent_events, message)
-    if chat is None:
-        chat = conversations.create(messages=[], favorite=False, archived=False)
-    merged = reconcile_session_messages(chat.get('messages') or [], messages)
+    merged = reconcile_session_messages(
+        existing_messages or [], messages)
     messages = merged.messages
     if merged.matched_local or merged.preserved_local or merged.dropped_local:
         log.debug(
@@ -484,18 +554,54 @@ def import_session(conversations, active_chat_id, actions, profile, session,
         )
     for diagnostic in merged.diagnostics:
         log.debug("OpenCode transcript merge: %s", diagnostic)
+    subagents, subagents_changed = _merge_subagent_summaries(
+        existing_subagents, messages)
+    return SessionProjection(
+        model=model,
+        messages=messages,
+        subagents=subagents,
+        subagents_changed=subagents_changed,
+    )
+
+
+def import_session(conversations, active_chat_id, actions, profile, session,
+                   projected, activate=True, follow=True, projection=None):
+    """Project server messages into a conversation and optionally activate it."""
+    cid = session.get('id') if isinstance(session, dict) else None
+    if not isinstance(cid, str) or not cid:
+        return
+    chat = conversations.find_session(cid, profile['id'])
+    if chat and actions.request_for_chat(chat['id'])[0]:
+        if activate:
+            actions.load_chat(chat['id'])
+        return
+    if projection is None:
+        existing = chat or {}
+        projection = project_session(
+            profile, session, projected,
+            existing_messages=existing.get('messages') or (),
+            existing_model=existing.get('model', ''),
+            existing_subagents=existing.get('subagents'),
+        )
+    if projection is None:
+        return
+    if chat is None:
+        chat = conversations.create(
+            messages=[], favorite=False, archived=False)
     location = session.get('location') or {}
     conversations.update(
-        chat['id'], title=session.get('title') or chat.get('title') or 'OpenCode session', model=model,
-        messages=messages, connection_id=profile['id'], connection_name=profile['name'],
+        chat['id'],
+        title=session.get('title') or chat.get('title') or 'OpenCode session',
+        model=projection.model,
+        messages=projection.messages,
+        connection_id=profile['id'], connection_name=profile['name'],
         opencode_session_id=cid, source='opencode',
         project_root=(location.get('directory', chat.get('project_root', ''))
-                      if isinstance(location, dict) else chat.get('project_root', '')),
+                      if isinstance(location, dict)
+                      else chat.get('project_root', '')),
         updated=time.time())
-    subagents, subagents_changed = _merge_subagent_summaries(
-        chat.get('subagents'), messages)
-    if subagents_changed:
-        conversations.set_subagents(chat['id'], subagents)
+    if projection.subagents_changed:
+        conversations.set_subagents(chat['id'], projection.subagents)
     actions.record_diagnostic('Session opened', {'connection': profile['name'], 'session': cid})
     actions.save_data()
     actions.render_chat_list()

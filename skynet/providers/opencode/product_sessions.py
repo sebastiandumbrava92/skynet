@@ -5,12 +5,8 @@ import uuid
 from copy import deepcopy
 
 from skynet.domain.chat_data import tool_events_for_message
-from skynet.providers import (
-    OPENCODE_TOOL_KINDS,
-    normalize_shell_metadata,
-    subagent_child_id,
-)
 from skynet.providers.opencode.session_merge import select_follow_seed
+from skynet.providers.opencode.sessions import project_session, projected_tool
 from skynet.settings import is_opencode_agent_provider
 
 
@@ -64,7 +60,13 @@ class ProductSessionMixin:
         self.show_status('Connecting…')
         def read():
             client = self._session_client(profile)
-            return client.get_session(sid), client.session_messages(sid, cancelled=self.closing)
+            session = client.get_session(sid)
+            messages = client.session_messages(
+                sid, cancelled=self.closing)
+            projection = self._project_read_result(
+                profile, session, messages, chat)
+            return session, messages, projection
+
         def ready(result):
             if (self.closing() or not any(c['id'] == cid for c in self.chats)
                     or self.request_for_chat(cid)[0]):
@@ -74,12 +76,14 @@ class ProductSessionMixin:
                     'The conversation changed while loading. Follow the session again.',
                     timeout=6000)
                 return
-            session, messages = result
+            session, messages, projection = result
             if session is None:
                 self.show_toast('The server session is unavailable.')
                 return
             active = (self.active_chat() or {}).get('id') == cid
-            self._import_session(profile, session, messages, activate=active, follow=False)
+            self._import_session(
+                profile, session, messages, activate=active, follow=False,
+                projection=projection)
             if active:
                 self._attach_current_session(chat_id=cid)
         self._run_read(read, ready)
@@ -152,48 +156,18 @@ class ProductSessionMixin:
 
     @staticmethod
     def _projected_tool(part, root):
-        part = part if isinstance(part, dict) else {}
-        state = part.get('state')
-        state = state if isinstance(state, dict) else {}
-        name = part.get('name')
-        name = name if isinstance(name, str) and name else 'tool'
-        kind = OPENCODE_TOOL_KINDS.get(name, 'tool')
-        metadata = state.get('metadata')
-        metadata = deepcopy(metadata) if isinstance(metadata, dict) else {}
-        arguments = state.get('input') if isinstance(state.get('input'), dict) else {}
-        output = state.get('content') or []
-        if isinstance(output, list):
-            output = '\n'.join(str(item.get('text', '')) for item in output if isinstance(item, dict))
-        elif not isinstance(output, str):
-            output = str(output)
-        if state.get('error'):
-            error = state['error']
-            output = str(error.get('message') or error) if isinstance(error, dict) else str(error)
-        if kind in ('file_edit', 'read'):
-            metadata.setdefault('file', arguments.get('filePath') or arguments.get('path') or arguments.get('file', ''))
-        if kind == 'shell':
-            metadata = normalize_shell_metadata(metadata)
-            metadata.setdefault('command', arguments.get('command', ''))
-            metadata.setdefault('output', output)
-            metadata.setdefault('cwd', root)
-        if kind == 'subagent':
-            child_id = subagent_child_id(metadata)
-            if child_id:
-                metadata['child_session_id'] = child_id
-            status = metadata.get('status')
-            if not (isinstance(status, str) and status):
-                status = ('failed' if state.get('status') == 'error'
-                          else state.get('status') or 'completed')
-            metadata['child_status'] = status
-        event_state = ('failed' if state.get('status') == 'error'
-                       else state.get('status', 'completed'))
-        if (kind == 'shell'
-                and str(metadata.get('status') or '').strip().lower() == 'running'
-                and metadata.get('shell_id')):
-            event_state = 'background'
-        return {'id': str(part.get('id') or uuid.uuid4()), 'kind': kind, 'name': name,
-                'arguments': arguments, 'metadata': metadata, 'output': output,
-                'project_root': root, 'state': event_state}
+        return projected_tool(part, root)
+
+    @staticmethod
+    def _project_read_result(profile, session, messages, chat):
+        if not isinstance(session, dict):
+            return None
+        return project_session(
+            profile, session, messages,
+            existing_messages=list(chat.get('messages') or ()),
+            existing_model=chat.get('model', ''),
+            existing_subagents=chat.get('subagents'),
+        )
 
     def _on_chat_finished(self, request_id):
         request = deepcopy({key: self.requests.get(request_id, {}).get(key)
@@ -207,16 +181,25 @@ class ProductSessionMixin:
             return
         cid, sid = chat['id'], chat['opencode_session_id']
         token = self._session_read_token(chat)
+
         def read():
             client = self._session_client(profile)
-            return client.get_session(sid), client.session_messages(sid, cancelled=self.closing)
+            session = client.get_session(sid)
+            messages = client.session_messages(
+                sid, cancelled=self.closing)
+            projection = self._project_read_result(
+                profile, session, messages, chat)
+            return session, messages, projection
+
         def ready(result):
-            session, messages = result
+            session, messages, projection = result
             if (not self.closing() and session
                     and any(c['id'] == cid for c in self.chats)
                     and not self.request_for_chat(cid)[0]
                     and self._session_read_token(chat) == token):
-                self._import_session(profile, session, messages, activate=False, follow=False)
+                self._import_session(
+                    profile, session, messages, activate=False, follow=False,
+                    projection=projection)
         self._run_read(read, ready)
 
 

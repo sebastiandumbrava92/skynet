@@ -120,6 +120,102 @@ def test_graph_tab_is_registered_and_builds(qtbot):
     assert len(window.graph._graph.nodes) >= 6
 
 
+def test_graph_background_build_and_layout(qtbot, monkeypatch):
+    class _Job:
+        def cancel(self):
+            pass
+
+    class _AsyncHost(_FakeHost):
+        def __init__(self):
+            super().__init__()
+            self.jobs = []
+
+        def run_read(self, operation, ready, error=None):
+            self.jobs.append((operation, ready, error))
+            return _Job()
+
+    host = _AsyncHost()
+    view = GraphView(host)
+    qtbot.addWidget(view)
+    view.set_chat(_chat())
+
+    view._build_async(force=True)
+    assert view._graph is None
+    assert len(host.jobs) == 1
+    operation, ready, _error = host.jobs[0]
+    graph = operation()
+    assert len(graph.nodes) >= 6
+    ready(graph)
+    assert view._graph is graph
+    assert len(view._graph.nodes) >= 6
+
+    scheduled = []
+    monkeypatch.setattr(view, "_schedule_build", lambda: scheduled.append(True))
+    view.clear()
+    view.set_chat(_chat())
+    view._build_async(force=True)
+    stale_operation, stale_ready, _error = host.jobs[-1]
+    view._set_depth(2, animate=False)
+    stale_ready(stale_operation())
+    assert view._graph is None
+    assert scheduled == [True]
+
+    view._build_async(force=True)
+    current_operation, current_ready, _error = host.jobs[-1]
+    current_ready(current_operation())
+    assert view._graph is not None
+    groups = [
+        node for node in view._graph.nodes.values()
+        if node.kind == "action_group"
+    ]
+    assert groups
+    assert all(node.meta.get("detail_preview") for node in groups)
+
+
+def test_graph_async_reuses_message_snapshot_for_live_request_updates(qtbot):
+    class _Job:
+        def cancel(self):
+            pass
+
+    class _AsyncHost(_FakeHost):
+        def __init__(self):
+            super().__init__()
+            self.jobs = []
+
+        def run_read(self, operation, ready, error=None):
+            self.jobs.append((operation, ready, error))
+            return _Job()
+
+    host = _AsyncHost()
+    view = GraphView(host)
+    qtbot.addWidget(view)
+    chat = _chat()
+    request = {
+        "content": "live one", "thinking": "", "status": "running",
+        "model": "provider/model",
+    }
+    view.set_chat(chat, request=request, request_id="r1")
+    view._build_async(force=True)
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+    snapshot = view._message_snapshot
+    assert snapshot is not None
+
+    request["content"] = "live two"
+    view.update_chat(chat, request=request, request_id="r1")
+    view._build_async(force=True)
+    assert len(host.jobs) == 2
+    assert view._message_snapshot is snapshot
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+
+    chat["messages"][1]["execution_steps"][0]["events"][0]["state"] = "failed"
+    view.update_chat(chat, request=request, request_id="r1")
+    view._build_async(force=True)
+    assert len(host.jobs) == 3
+    assert view._message_snapshot is not snapshot
+
+
 def test_collapsed_diff_stack_shows_only_newest_version(qtbot):
     window = _window(qtbot)
     window.graph._set_depth(2, animate=False)
@@ -1865,3 +1961,97 @@ def test_stale_group_expansion_does_not_disable_incremental_layout(
     view._build_now(force=True)
 
     assert calls
+
+
+class _QueuedGraphHost(_FakeHost):
+    def __init__(self):
+        super().__init__()
+        self.jobs = []
+
+    def run_read(self, operation, ready, error=None):
+        class _Job:
+            def cancel(self):
+                pass
+
+        self.jobs.append((operation, ready, error))
+        return _Job()
+
+
+def test_scope_change_uses_background_build_then_fits(qtbot, monkeypatch):
+    host = _QueuedGraphHost()
+    view = GraphView(host)
+    qtbot.addWidget(view)
+    view.show()
+    view.set_chat(_chat())
+    view._build_now(force=True)
+    host.jobs.clear()
+    fits = []
+    monkeypatch.setattr(view, "_fit", lambda: fits.append(True))
+
+    combo = view.scope_combo
+    target = 0 if combo.currentIndex() != 0 else combo.count() - 1
+    combo.setCurrentIndex(target)
+    assert host.jobs
+    assert not fits
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+    qtbot.wait(20)
+    assert fits
+
+
+def test_tidy_runs_layout_in_background(qtbot, monkeypatch):
+    host = _QueuedGraphHost()
+    view = GraphView(host)
+    qtbot.addWidget(view)
+    view.set_chat(_chat())
+    view._build_now(force=True)
+    host.jobs.clear()
+    for node in view._graph.nodes.values():
+        node.x = 999.0
+        node.y = 999.0
+    animated = []
+    monkeypatch.setattr(
+        view.canvas, "animate_positions",
+        lambda targets, **_kwargs: animated.append(dict(targets)))
+
+    view._tidy()
+    assert len(host.jobs) == 1
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+    assert animated
+    assert all(
+        abs(node.x) < 900 and abs(node.y) < 900
+        for node in view._graph.nodes.values())
+
+
+def test_graph_export_async_waits_for_background_build(qtbot, tmp_path):
+    host = _QueuedGraphHost()
+    view = GraphView(host)
+    qtbot.addWidget(view)
+    view.set_chat(_chat())
+    path = tmp_path / "async-graph.svg"
+    results = []
+
+    view.export_image_async(str(path), lambda ok, error: results.append(
+        (ok, error)))
+    assert not results
+    assert len(host.jobs) == 1
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+    assert results == [(True, None)]
+    assert path.exists()
+
+
+def test_graph_search_documents_async_builds_before_collecting(qtbot):
+    host = _QueuedGraphHost()
+    view = GraphView(host)
+    qtbot.addWidget(view)
+    view.set_chat(_chat())
+    collected = []
+
+    view.search_documents_async(collected.append)
+    assert not collected
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+    assert collected
+    assert any(document["tab"] == "Graph" for document in collected[0])

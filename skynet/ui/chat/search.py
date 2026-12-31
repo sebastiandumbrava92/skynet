@@ -232,8 +232,10 @@ class ConversationSearchFeature:
         end = min(len(chat['messages']), index + JUMP_CONTEXT_AFTER)
         surface.panel.show()
         surface.window_end[chat['id']] = end
+        # The window starts ``visible_count`` messages before its end, so keep
+        # enough room for the matched message itself plus its trailing context.
         surface.visible_counts[chat['id']] = max(
-            12, surface.initial_visible_messages)
+            12, surface.initial_visible_messages, JUMP_CONTEXT_AFTER + 1)
         surface.set_follow_output(False)
         surface.render_chat()
         revision = surface.scroll_revision
@@ -277,13 +279,27 @@ class ConversationSearchFeature:
                     view.setExtraSelections(selections)
                 for view in frame.findChildren(QLabel):
                     if view.objectName() == 'userText':
-                        value = escape(view.text())
-                        pattern = re.compile(
-                            re.escape(escape(surface.input.text())), re.IGNORECASE)
-                        value = pattern.sub(
-                            lambda match: '<span style="background-color:'
-                            + theme_color('selection') + '">' + match[0] + '</span>',
-                            value)
+                        query = surface.input.text()
+                        plain = view.text()
+                        if query:
+                            # Match on plain text before escaping, so a query
+                            # such as "amp" cannot land inside an HTML entity
+                            # like ``&amp;`` and corrupt the rendered prompt.
+                            pattern = re.compile(
+                                re.escape(query), re.IGNORECASE)
+                            parts = []
+                            last = 0
+                            for match in pattern.finditer(plain):
+                                parts.append(escape(plain[last:match.start()]))
+                                parts.append(
+                                    '<span style="background-color:'
+                                    + theme_color('selection') + '">'
+                                    + escape(match.group(0)) + '</span>')
+                                last = match.end()
+                            parts.append(escape(plain[last:]))
+                            value = ''.join(parts)
+                        else:
+                            value = escape(plain)
                         view.setTextFormat(Qt.TextFormat.RichText)
                         view.setText(value.replace('\n', '<br>'))
             surface.count.setText(

@@ -7,19 +7,65 @@ import logging
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Condition, Event, Lock
 from typing import Any
 
 from skynet.domain.speech import pcm_to_wav
+from skynet.platform.tasks import spawn
 
 from .errors import SpeechError, WhisperPrepareCancelled
 
 log = logging.getLogger(__name__)
 
+class _DecodeLock:
+    """One-at-a-time local decode gate with cancel-aware waiting.
+
+    Whisper decodes must stay serialized for one cached model object. A plain
+    lock would leave cancelled live previews blocked in a pool thread until
+    the active decode finishes; this gate lets waiting callers observe their
+    cancel event and leave immediately.
+    """
+
+    def __init__(self):
+        self._condition = Condition()
+        self._locked = False
+
+    def _acquire(self, cancel_event=None):
+        with self._condition:
+            while self._locked:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Local Whisper decode cancelled.")
+                self._condition.wait(timeout=0.05)
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Local Whisper decode cancelled.")
+            self._locked = True
+
+    def _release(self):
+        with self._condition:
+            self._locked = False
+            self._condition.notify()
+
+    @contextmanager
+    def guard(self, cancel_event=None):
+        self._acquire(cancel_event)
+        try:
+            yield
+        finally:
+            self._release()
+
+    def __enter__(self):
+        self._acquire()
+        return self
+
+    def __exit__(self, *_exc):
+        self._release()
+        return False
+
+
 _LOCAL_MODELS: dict[str, object] = {}
 _LOCAL_WARMED: set[str] = set()
 _LOCAL_MODELS_LOCK = Lock()
-_LOCAL_DECODE_LOCK = Lock()
+_LOCAL_DECODE_LOCK = _DecodeLock()
 _LOCAL_MODEL_ACTIVE_LOCK = Lock()
 _LOCAL_MODEL_ACTIVE: dict[str, int] = {}
 _LOCAL_MODEL_DELETING: set[str] = set()
@@ -316,12 +362,8 @@ class _WhisperDownloadProgress:
         self._sample_disk()
         if self._stop.is_set():
             return
-        self._thread = Thread(
-            target=self._poll_disk,
-            name="skynet-whisper-download",
-            daemon=True,
-        )
-        self._thread.start()
+        self._thread = spawn(
+            self._poll_disk, name="skynet-whisper-download")
 
     def stop(self):
         self._stop.set()
@@ -580,12 +622,7 @@ def _download_local_model(
                 else:
                     cancel_event.wait(0.05)
 
-        watcher = Thread(
-            target=watch_cancel,
-            name="skynet-whisper-cancel",
-            daemon=True,
-        )
-        watcher.start()
+        watcher = spawn(watch_cancel, name="skynet-whisper-cancel")
 
     try:
         total = _whisper_download_total(name)

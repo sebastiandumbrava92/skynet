@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -38,6 +39,7 @@ from skynet.version import __version__
 
 log = logging.getLogger(__name__)
 MAX_CONTROL_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_PARALLEL_READ_TOOLS = 4
 
 
 def _read_bounded_json(response, label):
@@ -121,7 +123,7 @@ class APIWorker(QRunnable):
 
     def __init__(self, profile, mode, request_id="", model="", messages=None, thinking=True, temperature=0.7,
                  project_root="", tools_enabled=False, tool_policy=None, request_timeout=None,
-                 proxy_url="", app_tools=None, app_origin=None):
+                 proxy_url=""):
         super().__init__()
         self.profile = dict(profile)
         configured = self.profile.get("model_settings", {}).get(model, {})
@@ -154,17 +156,9 @@ class APIWorker(QRunnable):
         self._usage_adapter = usage_adapter_for(self.profile)
         self.model_catalog = {}
         self._current_assistant = None
-        self.app_tools = None
-        factory = getattr(app_tools, "provider", None) if app_tools is not None else None
-        if callable(factory):
-            try:
-                self.app_tools = factory(dict(app_origin or {}), self._stop_event)
-            except Exception:
-                log.exception("Could not attach Skynet orchestration tools")
         self.tool_runtime = ToolRuntime(
             self.project_root, self._stop_event, self.tool_policy,
             approve=self._approve_tool, report=self._report_tool,
-            external_tools=(self.app_tools,) if self.app_tools is not None else (),
             include_project_tools=bool(self.project_root))
         info = self.profile.get("model_metadata", {}).get(model, {})
         capabilities = info.get("capabilities")
@@ -181,7 +175,7 @@ class APIWorker(QRunnable):
             self._supports_thinking = None
         else:
             self._supports_thinking = "thinking" in capabilities
-        self.tools_enabled = bool(tools_enabled and (self.project_root or self.app_tools is not None))
+        self.tools_enabled = bool(tools_enabled and self.project_root)
         if ((is_ollama_provider(self.profile) or is_opencode_provider(self.profile))
                 and capabilities is not None and "tools" not in capabilities):
             self.tools_enabled = False
@@ -515,6 +509,22 @@ class APIWorker(QRunnable):
                     self.turn_messages.append({'role': 'tool', 'tool_call_id': call['id'],
                         'name': call['function']['name'], 'content': json.dumps({'error': reason})})
 
+    def _execute_read_batch(self, batch):
+        """Run validated read-only calls concurrently, preserving result order."""
+        if not batch:
+            return []
+        if len(batch) == 1:
+            name, arguments, call_id = batch[0]
+            return [self.tool_runtime.execute(name, arguments, call_id)]
+        workers = min(MAX_PARALLEL_READ_TOOLS, len(batch))
+        with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="skynet-tool") as pool:
+            futures = [
+                pool.submit(self.tool_runtime.execute, name, arguments, call_id)
+                for name, arguments, call_id in batch
+            ]
+            return [future.result() for future in futures]
+
     def _chat_with_tools(self):
         """Stream a bounded agent loop and retain every call/result for continuation."""
         definitions = self._tool_definitions()
@@ -542,17 +552,49 @@ class APIWorker(QRunnable):
                         return
                     if message.get('content'):
                         self.signals.content.emit(self.request_id, '\n\n')
+
+                    def consume_result(name, call, output):
+                        nonlocal output_size
+                        self.turn_messages.append({
+                            'role': 'tool', 'tool_call_id': call['id'],
+                            'name': name, 'content': output,
+                        })
+                        self._emit_protocol()
+                        output_size += len(output.encode('utf-8'))
+                        if output_size > 1048576:
+                            raise RuntimeError(
+                                'Tool output budget reached (1 MiB per response). '
+                                'Narrow the task and continue.')
+
+                    batch = []
+
+                    def flush_batch(pending):
+                        if not pending:
+                            return
+                        entries = list(pending)
+                        pending.clear()
+                        if self._stop_event.is_set():
+                            return
+                        outputs = self._execute_read_batch(
+                            [(item_name, item_args, item_call['id'])
+                             for item_name, item_args, item_call in entries])
+                        for (item_name, _item_args, item_call), output in zip(
+                                entries, outputs, strict=True):
+                            consume_result(item_name, item_call, output)
+
                     for call in calls:
                         if self._stop_event.is_set():
                             return
                         call_count += 1
                         if call_count > 64:
+                            flush_batch(batch)
                             raise RuntimeError('Tool call limit reached (64 calls per response).')
                         fn = call['function']; name = fn['name']
                         self.signals.tool_activity.emit(self.request_id, name or 'tool')
                         try:
                             arguments = json.loads(fn.get('arguments') or '{}')
                         except (ValueError, TypeError):
+                            flush_batch(batch)
                             output = json.dumps({'error': 'Invalid JSON tool arguments. Supply a JSON object.'})
                             self._report_tool({
                                 'version': 1, 'kind': tool_event_kind(name),
@@ -561,13 +603,15 @@ class APIWorker(QRunnable):
                                 'output': output, 'project_root': self.project_root,
                                 'metadata': {},
                             })
-                        else:
-                            output = self.tool_runtime.execute(name, arguments, call['id'])
-                        self.turn_messages.append({'role': 'tool', 'tool_call_id': call['id'], 'name': name, 'content': output})
-                        self._emit_protocol()
-                        output_size += len(output.encode('utf-8'))
-                        if output_size > 1048576:
-                            raise RuntimeError('Tool output budget reached (1 MiB per response). Narrow the task and continue.')
+                            consume_result(name, call, output)
+                            continue
+                        if self.tool_runtime.is_read_only(name):
+                            batch.append((name, arguments, call))
+                            continue
+                        flush_batch(batch)
+                        output = self.tool_runtime.execute(name, arguments, call['id'])
+                        consume_result(name, call, output)
+                    flush_batch(batch)
                 finally:
                     self._emit_step('ended', step_started)
             raise RuntimeError(f'Tool call limit reached ({limit} rounds). Ask the agent to continue.')

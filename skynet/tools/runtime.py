@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 
 from skynet.platform.files import read_text_file, revision_snapshot
+from skynet.platform.tasks import spawn
 from skynet.tools.schemas import (
     MAX_FILE_BYTES as MAX_FILE_BYTES,
 )
@@ -63,6 +64,11 @@ def _clip_patch(patch):
     return clipped + '\n[Diff truncated; full patch exceeded 128 KiB.]', True
 
 
+READ_ONLY_TOOL_NAMES = frozenset({
+    'list_files', 'read_file', 'search_text', 'directory_tree', 'file_info',
+})
+
+
 class ToolRuntime:
     def __init__(self, root, stop_event, policy=None, approve=None, report=None,
                  *, external_tools=(), include_project_tools=True):
@@ -72,8 +78,10 @@ class ToolRuntime:
         self.approve = approve
         self.report = report or (lambda event: None)
         self._process_lock = threading.Lock()
-        self._process = None
+        self._processes: set[subprocess.Popen] = set()
+        self._denied_lock = threading.Lock()
         self._denied_actions = set()
+        self._local = threading.local()
         self.include_project_tools = bool(include_project_tools)
         self._external = {}
         for provider in tuple(external_tools or ()):
@@ -88,6 +96,23 @@ class ToolRuntime:
     def _provider_for(self, name):
         entry = self._external.get(name)
         return entry[0] if entry is not None else None
+
+    @property
+    def _scan_truncated(self):
+        return bool(getattr(self._local, 'scan_truncated', False))
+
+    @_scan_truncated.setter
+    def _scan_truncated(self, value):
+        self._local.scan_truncated = bool(value)
+
+    def is_read_only(self, name):
+        """Return whether a built-in tool only reads project state."""
+        return (
+            self.include_project_tools
+            and name in READ_ONLY_TOOL_NAMES
+            and name not in self._external
+            and self.allowed(name)
+        )
 
     def definitions(self):
         definitions = []
@@ -475,8 +500,9 @@ class ToolRuntime:
     def _update_event_metadata(self, name, arguments, result, event):
         if name in self._external and isinstance(result, dict):
             metadata = {}
-            for key in ('chat_id', 'title', 'state', 'outcome', 'needs',
-                        'opened', 'stopped', 'timed_out'):
+            for key in ('chat_id', 'title', 'state', 'phase', 'outcome',
+                        'needs', 'label', 'opened', 'stopped', 'timed_out',
+                        'terminal', 'blocked', 'deduplicated', 'accepted'):
                 value = result.get(key)
                 if isinstance(value, (str, bool, int, float)) and value not in ('', None):
                     metadata[key] = value
@@ -595,11 +621,23 @@ class ToolRuntime:
                     and result.get('error')):
                 state = 'failed'
         except PermissionError as exc:
-            output = json.dumps({'error': str(exc), 'denied': True}); state = 'denied'
+            payload = {'error': str(exc), 'denied': True}
+            code = getattr(exc, 'code', '')
+            if isinstance(code, str) and code:
+                payload['code'] = code
+            output = json.dumps(payload); state = 'denied'
         except InterruptedError as exc:
-            output = json.dumps({'error': str(exc), 'cancelled': True}); state = 'cancelled'
+            payload = {'error': str(exc), 'cancelled': True}
+            code = getattr(exc, 'code', '')
+            if isinstance(code, str) and code:
+                payload['code'] = code
+            output = json.dumps(payload); state = 'cancelled'
         except Exception as exc:  # noqa: BLE001 - boundary: surface failure without crashing
-            output = json.dumps({'error': str(exc)}); state = 'failed'
+            payload = {'error': str(exc)}
+            code = getattr(exc, 'code', '')
+            if isinstance(code, str) and code:
+                payload['code'] = code
+            output = json.dumps(payload); state = 'failed'
         self.report(dict(event, state=state, output=output, finished=time.time()))
         return output
 
@@ -644,7 +682,9 @@ class ToolRuntime:
 
     def require_approval(self, proposal):
         action = self._approval_action_key(proposal)
-        if action in self._denied_actions:
+        with self._denied_lock:
+            already_denied = action in self._denied_actions
+        if already_denied:
             raise PermissionError(
                 'This action was already denied during this response. '
                 'Wait for a new user instruction.'
@@ -662,7 +702,8 @@ class ToolRuntime:
         if self.approve is None or not self.approve(proposal):
             if self.stop.is_set():
                 raise InterruptedError('Tool execution cancelled.')
-            self._denied_actions.add(action)
+            with self._denied_lock:
+                self._denied_actions.add(action)
             raise PermissionError(
                 'User denied this action. Do not retry it without a new user instruction.'
             )
@@ -883,11 +924,8 @@ class ToolRuntime:
             arguments, path, outside, existed, before, before_stat,
             before_readable, after, display_path, diff, event)
 
-    def cancel_process(self, force=False):
-        with self._process_lock:
-            process = self._process
-        if process is None:
-            return
+    @staticmethod
+    def _terminate_process(process, force=False):
         try:
             if os.name == 'posix':
                 os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
@@ -907,6 +945,12 @@ class ToolRuntime:
         except (ProcessLookupError, OSError, subprocess.SubprocessError):
             pass
 
+    def cancel_process(self, force=False):
+        with self._process_lock:
+            processes = tuple(self._processes)
+        for process in processes:
+            self._terminate_process(process, force=force)
+
     def run_command(self, arguments, progress=None, shell=True):
         timeout = min(arguments.get('timeout_seconds', 120), int(self.policy.get('command_timeout', 120)))
         output = bytearray()
@@ -924,7 +968,7 @@ class ToolRuntime:
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    **popen_kwargs)
         with self._process_lock:
-            self._process = process
+            self._processes.add(process)
         def drain():
             progress_truncated = False
             try:
@@ -950,8 +994,7 @@ class ToolRuntime:
                             pass
             except (OSError, ValueError):
                 pass
-        reader = threading.Thread(target=drain, daemon=True)
-        reader.start()
+        reader = spawn(drain, name="skynet-command-drain")
         started = time.monotonic()
         timed_out = False
         reaped = False
@@ -959,11 +1002,11 @@ class ToolRuntime:
             while process.poll() is None:
                 timed_out = time.monotonic() - started >= timeout
                 if self.stop.is_set() or timed_out:
-                    self.cancel_process()
+                    self._terminate_process(process)
                     try:
                         process.wait(timeout=1)
                     except subprocess.TimeoutExpired:
-                        self.cancel_process(force=True)
+                        self._terminate_process(process, force=True)
                     break
                 self.stop.wait(0.05)
             try:
@@ -973,18 +1016,18 @@ class ToolRuntime:
             reaped = process.poll() is not None
         finally:
             if not reaped or timed_out or self.stop.is_set():
-                self.cancel_process(force=True)
+                self._terminate_process(process, force=True)
             reader.join(timeout=2)
             if reader.is_alive():
                 # Descendants still hold the output pipe open, so the PGID is still active.
-                self.cancel_process(force=True)
+                self._terminate_process(process, force=True)
                 reader.join(timeout=1)
             try:
                 process.stdout.close()
             except OSError:
                 pass
             with self._process_lock:
-                self._process = None
+                self._processes.discard(process)
         with output_lock:
             final_output = bytes(output).decode('utf-8', 'replace')
         result = {'exit_code': process.returncode, 'output': final_output, 'truncated': truncated.is_set()}

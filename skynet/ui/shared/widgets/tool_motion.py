@@ -54,8 +54,10 @@ class ToolEventMotion(QObject):
         if (card is None or not self.live or self.motion is None
                 or not self.motion.resolved.text_enabled):
             return None
+        editors = tuple(self.editors(card))
         return (card._event.get('state'),
-                {editor: editor.toPlainText() for editor in self.editors(card)})
+                {editor: editor.toPlainText() for editor in editors},
+                editors)
 
     def after_update(self, key, card, previous):
         if not self.enabled(card):
@@ -64,12 +66,12 @@ class ToolEventMotion(QObject):
         if previous is None:
             self.motion.mount(card, token + 'enter')
             return
-        state, texts = previous
+        state, texts, editors = previous
         if state != card._event.get('state'):
             # Keep output and approval actions visible during state changes.
             label = getattr(card, 'state', None) or getattr(card, 'meta', None) or card.toggle
             self.motion.mount(label, token + 'state')
-        for index, editor in enumerate(self.editors(card)):
+        for index, editor in enumerate(editors):
             old = texts.get(editor)
             new = editor.toPlainText()
             if old is None or new == old or not new.strip() or not editor.isVisible():

@@ -41,6 +41,24 @@ def test_sync_load_and_search_round_trip(storage_info):
         history.close()
 
 
+def test_search_fields_for_chats_batches_known_ids(storage_info):
+    history = HistoryStore(storage_info)
+    try:
+        history.sync([
+            _chat("c1", "First"),
+            _chat("c2", "Second"),
+        ])
+
+        fields = history.search_fields_for_chats(
+            ["c1", "c2", "c2", "missing", "", None])
+        assert set(fields) == {"c1", "c2"}
+        assert "release" in fields["c1"]["user"]
+        assert "release" in fields["c2"]["user"]
+        assert history.search_fields_for_chats([]) == {}
+    finally:
+        history.close()
+
+
 def test_deleted_conversations_are_removed(storage_info):
     history = HistoryStore(storage_info)
     try:

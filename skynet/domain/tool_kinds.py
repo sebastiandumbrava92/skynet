@@ -11,13 +11,6 @@ TOOL_EVENT_KINDS = {
     'run_command': 'shell',
     'directory_tree': 'list',
     'file_info': 'read',
-    'skynet_list_chats': 'agent',
-    'skynet_read_chat': 'agent',
-    'skynet_open_chat': 'agent',
-    'skynet_create_chat': 'agent',
-    'skynet_send_message': 'agent',
-    'skynet_wait': 'agent',
-    'skynet_stop_chat': 'agent',
 }
 
 
