@@ -1,6 +1,6 @@
 """Qt-free chat action graph builders and helpers."""
 
-from .build import build_chat_graph, request_signature
+from .build import build_chat_graph, request_signature, request_text
 from .expansion import group_expanded
 from .profile import CHAT_PROFILE
 from .stats import conversation_stats, max_sequence
@@ -14,5 +14,6 @@ __all__ = [
     "group_expanded",
     "max_sequence",
     "request_signature",
+    "request_text",
     "visible_node_ids",
 ]

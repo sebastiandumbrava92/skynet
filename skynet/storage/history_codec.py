@@ -21,7 +21,11 @@ from skynet.storage.history_limits import HistoryLimits
 
 PREVIEW_CHARS = 500
 
-_CHAT_META_KEYS = frozenset({"message_count", "preview", "content_chars", "usage_messages"})
+_MESSAGE_CHAIN_KEY = "_message_chain_hash"
+_CHAT_META_KEYS = frozenset({
+    "message_count", "preview", "content_chars", "usage_messages",
+    _MESSAGE_CHAIN_KEY,
+})
 _CHAT_COLUMN_KEYS = _CHAT_META_KEYS | frozenset({"message_models"})
 
 
@@ -111,8 +115,18 @@ def _message_rows(chat: dict) -> list[tuple]:
     return rows
 
 
+def _chain_hash(message_hashes) -> str:
+    """Return a rolling hash of message content hashes that appends cheaply."""
+    chain = hashlib.sha256(b"").hexdigest()
+    for message_hash in message_hashes:
+        chain = hashlib.sha256(
+            chain.encode("ascii") + message_hash.encode("ascii")
+        ).hexdigest()
+    return chain
+
+
 def _row(chat: dict, payload: str, digest: str,
-         search_scope: str = "all") -> tuple:
+         search_scope: str = "all", *, message_chain_hash: str = "") -> tuple:
     messages = chat.get("messages")
     message_count = len(messages) if isinstance(messages, list) else 0
     metadata_values = {key: value for key, value in chat.items()
@@ -121,6 +135,8 @@ def _row(chat: dict, payload: str, digest: str,
         {key: message[key] for key in ("role", "created", "metrics") if key in message}
         for message in messages if isinstance(message, dict)
     ] if isinstance(messages, list) else []
+    if message_chain_hash:
+        metadata_values[_MESSAGE_CHAIN_KEY] = message_chain_hash
     metadata = json.dumps(
         metadata_values,
         sort_keys=True, separators=(",", ":"), ensure_ascii=False,
@@ -195,11 +211,12 @@ def _prepare_conversation(chat: dict, limits: HistoryLimits):
     payload = json.dumps(
         metadata, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     message_rows = _message_rows(chat)
+    chain = _chain_hash(row[5] for row in message_rows)
     hasher = hashlib.sha256(payload.encode("utf-8"))
-    for row in message_rows:
-        hasher.update(row[5].encode("utf-8"))
-        hasher.update(b"\0")
+    hasher.update(b"\0")
+    hasher.update(chain.encode("ascii"))
     digest = hasher.hexdigest()
     return _row(
-        chat, payload, digest, search_scope=limits.search_scope
+        chat, payload, digest, search_scope=limits.search_scope,
+        message_chain_hash=chain,
     ), message_rows, digest

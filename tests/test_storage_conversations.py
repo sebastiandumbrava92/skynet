@@ -292,3 +292,21 @@ def test_repository_operations_survive_save_and_reload(storage_info):
     assert loaded["connection_name"] == "Remote"
     assert loaded["model"] == "new"
     assert loaded["last_user_submission"] == loaded["updated"]
+
+
+def test_metadata_updates_preserve_pending_append_snapshot():
+    repo = ConversationRepository([
+        {"id": "c1", "title": "Old", "messages": []},
+    ])
+
+    repo.append_message("c1", {"role": "user", "content": "hello"})
+    repo.touch("c1", last_user_submission=True)
+    repo.update("c1", title="New")
+    snapshot = repo.build_save_snapshot([], {}, "")
+
+    assert "c1" in snapshot["_append_changes"]
+    assert snapshot["_append_changes"]["c1"]["messages"] == [
+        (0, {"role": "user", "content": "hello"}),
+    ]
+    assert "messages" not in snapshot["chats"][0]
+    assert snapshot["chats"][0]["title"] == "New"

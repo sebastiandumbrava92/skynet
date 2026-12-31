@@ -15,6 +15,7 @@ from skynet.domain.chat_data import (
 )
 from skynet.storage.history_codec import (
     _CHAT_COLUMN_KEYS,
+    _MESSAGE_CHAIN_KEY,
     _message_rows,
     _model_list,
     _models_json,
@@ -82,13 +83,23 @@ def _append_conversation(connection, chat: dict, change: dict,
         return False
     if expected_count != base + len(raw):
         return False
-    existing_hashes = [
-        str(item["content_hash"])
-        for item in connection.execute(
-            "SELECT content_hash FROM conversation_messages "
-            "WHERE conversation_id = ? ORDER BY ordinal", (chat_id,))
-    ]
-    if len(existing_hashes) != base:
+    old_metadata = {}
+    if isinstance(row["metadata"], str):
+        try:
+            decoded = json.loads(row["metadata"])
+            old_metadata = decoded if isinstance(decoded, dict) else {}
+        except json.JSONDecodeError:
+            old_metadata = {}
+    old_chain = old_metadata.get(_MESSAGE_CHAIN_KEY)
+    if not isinstance(old_chain, str) or not old_chain:
+        # Legacy rows have no rolling message-chain state yet; let the full
+        # write path establish it once.
+        return False
+    existing_count = connection.execute(
+        "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ?",
+        (chat_id,),
+    ).fetchone()[0]
+    if int(existing_count or 0) != base:
         return False
     cleaned_messages = deepcopy(source_messages)
     for message in cleaned_messages:
@@ -134,22 +145,16 @@ def _append_conversation(connection, chat: dict, change: dict,
     }
     payload = json.dumps(
         metadata, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    hasher = hashlib.sha256(payload.encode("utf-8"))
-    for message_hash in existing_hashes:
-        hasher.update(message_hash.encode("utf-8"))
-        hasher.update(b"\0")
+    chain = old_chain
     for item in new_rows:
-        hasher.update(str(item[5]).encode("utf-8"))
-        hasher.update(b"\0")
+        chain = hashlib.sha256(
+            chain.encode("ascii") + str(item[5]).encode("ascii")
+        ).hexdigest()
+    hasher = hashlib.sha256(payload.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(chain.encode("ascii"))
     digest = hasher.hexdigest()
 
-    old_metadata = {}
-    if isinstance(row["metadata"], str):
-        try:
-            decoded = json.loads(row["metadata"])
-            old_metadata = decoded if isinstance(decoded, dict) else {}
-        except json.JSONDecodeError:
-            old_metadata = {}
     usage = old_metadata.get("usage_messages")
     usage = list(usage) if isinstance(usage, list) else []
     usage.extend({
@@ -159,6 +164,7 @@ def _append_conversation(connection, chat: dict, change: dict,
     new_metadata = dict(old_metadata)
     new_metadata.update(metadata)
     new_metadata["usage_messages"] = usage
+    new_metadata[_MESSAGE_CHAIN_KEY] = chain
     metadata_column = json.dumps(
         new_metadata, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 

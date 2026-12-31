@@ -405,6 +405,27 @@ class WorkspaceFeature:
             messages = [{"role": item.get("role"), "content": user_message_content(item)}
                         for item in chat.get("messages", [])]
         else:
+            stored = chat.get("messages", ())
+            lazy = bool(
+                getattr(stored, "_lazy_messages", False)
+                and not getattr(stored, "loaded", False))
+            chars = chat.get("content_chars")
+            if (lazy and isinstance(chars, int)
+                    and not isinstance(chars, bool) and chars >= 0):
+                # Estimate a paged transcript from its persisted character
+                # count instead of forcing every page back into memory.
+                overhead_chat = dict(chat)
+                overhead_chat["messages"] = []
+                base_messages = self.messages_for_request(overhead_chat)
+                base_chars = sum(
+                    self._json_encoded_length(message)
+                    for message in base_messages)
+                count = len(stored)
+                character_count = base_chars + chars + 36 * count
+                message_count = len(base_messages) + count
+                with perf_span("context.estimate", messages=message_count,
+                               fast=fast):
+                    return ceil(character_count / 4) + 4 * message_count
             messages = self.messages_for_request(chat)
         with perf_span("context.estimate", messages=len(messages), fast=fast):
             character_count = sum(self._json_encoded_length(message) for message in messages)

@@ -75,16 +75,29 @@ class ConversationRepository:
                 add(message.get("model"))
         chat["message_models"] = models
 
-    def mark_dirty(self, chat_id):
-        """Mark one conversation as needing persistence."""
+    def mark_dirty(self, chat_id, *, preserve_append=False):
+        """Mark one conversation as needing persistence.
+
+        Metadata-only updates can preserve a pending append-only change so the
+        writer still copies just the new messages instead of the whole
+        transcript. Content changes must keep ``preserve_append=False``.
+        """
         if not isinstance(chat_id, str) or not chat_id:
             return
         with self._lock:
             revision = self._next_revision()
             self._dirty[chat_id] = revision
+            self._deleted.pop(chat_id, None)
+            if chat_id in self._full_changes:
+                self._full_changes[chat_id] = revision
+                self._append_changes.pop(chat_id, None)
+                return
+            if preserve_append and chat_id in self._append_changes:
+                _old_revision, base, appends = self._append_changes[chat_id]
+                self._append_changes[chat_id] = (revision, base, appends)
+                return
             self._append_changes.pop(chat_id, None)
             self._full_changes[chat_id] = revision
-            self._deleted.pop(chat_id, None)
 
     def _mark_append(self, chat_id, ordinal, message):
         """Mark an appended message without forcing a full transcript copy."""
@@ -317,7 +330,7 @@ class ConversationRepository:
         if chat is None:
             return None
         chat["title"] = title
-        self.mark_dirty(chat_id)
+        self.mark_dirty(chat_id, preserve_append=True)
         return chat
 
     def set_project(self, chat_id, root, *, clear_session=True):
@@ -329,7 +342,7 @@ class ConversationRepository:
             chat.pop("opencode_session_id", None)
         chat["project_root"] = root
         chat["updated"] = time.time()
-        self.mark_dirty(chat_id)
+        self.mark_dirty(chat_id, preserve_append=True)
         return chat
 
     def set_model(self, chat_id, connection_id, model, connection_name="",
@@ -347,7 +360,7 @@ class ConversationRepository:
         if connection_name:
             chat["connection_name"] = connection_name
         chat["model"] = model
-        self.mark_dirty(chat_id)
+        self.mark_dirty(chat_id, preserve_append=True)
         return chat
 
     def set_session(self, chat_id, session_id):
@@ -355,7 +368,7 @@ class ConversationRepository:
         if chat is None:
             return None
         chat["opencode_session_id"] = session_id
-        self.mark_dirty(chat_id)
+        self.mark_dirty(chat_id, preserve_append=True)
         return chat
 
     def clear_session(self, chat_id):
@@ -365,7 +378,7 @@ class ConversationRepository:
         if "opencode_session_id" not in chat:
             return chat
         chat.pop("opencode_session_id", None)
-        self.mark_dirty(chat_id)
+        self.mark_dirty(chat_id, preserve_append=True)
         return chat
 
     def set_subagents(self, chat_id, subagents):
@@ -373,7 +386,7 @@ class ConversationRepository:
         if chat is None:
             return None
         chat["subagents"] = subagents
-        self.mark_dirty(chat_id)
+        self.mark_dirty(chat_id, preserve_append=True)
         return chat
 
     def set_queued_messages(self, chat_id, messages):
@@ -384,7 +397,7 @@ class ConversationRepository:
             chat["queued_messages"] = list(messages)
         else:
             chat.pop("queued_messages", None)
-        self.mark_dirty(chat_id)
+        self.mark_dirty(chat_id, preserve_append=True)
         return chat
 
     def touch(self, chat_id, *, updated=None, last_user_submission=False):
@@ -395,7 +408,7 @@ class ConversationRepository:
         chat["updated"] = time.time() if updated is None else updated
         if last_user_submission:
             chat["last_user_submission"] = chat["updated"]
-        self.mark_dirty(chat_id)
+        self.mark_dirty(chat_id, preserve_append=True)
         return chat
 
     def ensure_last_user_submission(self):
@@ -415,7 +428,8 @@ class ConversationRepository:
             self._rebuild_message_models(chat, fields["messages"])
         if "model" in fields:
             self._add_message_model(chat, fields["model"])
-        self.mark_dirty(chat_id)
+        self.mark_dirty(
+            chat_id, preserve_append="messages" not in fields)
         return chat
 
     def build_save_snapshot(self, connections, settings, selected_connection_id="",

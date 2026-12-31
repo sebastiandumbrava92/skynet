@@ -53,8 +53,20 @@ def request_text(request, key: str = "content") -> str:
     """
     if not isinstance(request, Mapping):
         return ""
+    text_method = getattr(request, "text", None)
+    if callable(text_method):
+        try:
+            value = text_method(key)
+        except (KeyError, TypeError):
+            value = None
+        if isinstance(value, str):
+            return value
     parts = request.get(f"{key}_parts")
     if isinstance(parts, list):
+        if request.get(f"{key}_dirty") is False:
+            cached = request.get(key)
+            if isinstance(cached, str):
+                return cached
         return "".join(part for part in parts if isinstance(part, str))
     value = request.get(key)
     return value if isinstance(value, str) else ""

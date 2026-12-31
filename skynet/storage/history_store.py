@@ -18,6 +18,7 @@ from skynet.domain.chat_data import (
 from skynet.storage.config_store import atomic_write_text
 from skynet.storage.history_codec import (
     _CHAT_COLUMN_KEYS,
+    _MESSAGE_CHAIN_KEY,
     _clear_chat_metadata,
     _model_list,
     _prepare_conversation,
@@ -238,6 +239,7 @@ class HistoryStore:
                 log.warning("Skipping unreadable conversation metadata %s", row["id"])
                 continue
             chat.pop("messages", None)
+            chat.pop(_MESSAGE_CHAIN_KEY, None)
             chat.setdefault("id", row["id"])
             try:
                 chat["message_count"] = max(0, int(row["message_count"] or 0))

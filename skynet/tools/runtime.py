@@ -971,6 +971,7 @@ class ToolRuntime:
             self._processes.add(process)
         def drain():
             progress_truncated = False
+            last_progress = 0.0
             try:
                 while chunk := process.stdout.read(4096):
                     with output_lock:
@@ -980,10 +981,17 @@ class ToolRuntime:
                         if len(chunk) > remaining:
                             truncated.set()
                         is_truncated = truncated.is_set()
+                        now = time.monotonic()
                         should_report = (
                             progress is not None
-                            and (len(output) > before or (is_truncated and not progress_truncated))
+                            and (
+                                (len(output) > before
+                                 and now - last_progress >= 0.1)
+                                or (is_truncated and not progress_truncated)
+                            )
                         )
+                        if should_report:
+                            last_progress = now
                         snapshot = bytes(output) if should_report else None
                     if should_report and snapshot is not None:
                         progress_truncated = is_truncated

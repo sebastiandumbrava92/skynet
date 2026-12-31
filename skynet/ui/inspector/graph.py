@@ -29,6 +29,7 @@ try:  # graphcore is vendored in the repository root.
         file_impact_nodes,
         group_expanded,
         request_signature,
+        request_text,
         visible_node_ids,
     )
     from skynet.graph.layout import layout_conversation, stabilize_layout
@@ -51,6 +52,7 @@ except ImportError:  # pragma: no cover - exercised by the install-hint test
     file_impact_nodes = None
     group_expanded = None
     request_signature = None
+    request_text = None
     visible_node_ids = None
     layout_conversation = None
     stabilize_layout = None
@@ -233,6 +235,14 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
         self._next_build_callbacks = []
         self._message_snapshot_key = None
         self._message_snapshot = None
+        self._request_snapshot_key = None
+        self._request_snapshot = None
+        self._request_steps_revision = None
+        self._request_steps_snapshot = None
+        self._request_events_revision = None
+        self._request_events_snapshot = None
+        self._request_subagents_revision = None
+        self._request_subagents_snapshot = None
         self.drawer = None
         self.minimap = None
         self._build_timer = QTimer(self)
@@ -622,6 +632,14 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
         self._next_build_callbacks = []
         self._message_snapshot_key = None
         self._message_snapshot = None
+        self._request_snapshot_key = None
+        self._request_snapshot = None
+        self._request_steps_revision = None
+        self._request_steps_snapshot = None
+        self._request_events_revision = None
+        self._request_events_snapshot = None
+        self._request_subagents_revision = None
+        self._request_subagents_snapshot = None
         self._discard_animations(
             self._enter_animations + self._edge_animations
             + self._depth_animations)
@@ -924,8 +942,10 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
             return
         messages, message_offset = self._messages_for_graph()
         message_digest = _conversation_digest(messages)
+        request_revision = self._request_revision()
         signature = self._signature_for(
-            messages, message_offset, message_digest)
+            messages, message_offset, message_digest,
+            request_revision=request_revision)
         if signature == self._signature and self._graph is not None:
             self._run_build_callbacks(callbacks)
             return
@@ -963,15 +983,58 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
             }
             request_snapshot = None
             if isinstance(self._request, Mapping):
-                request_snapshot = {
-                    key: deepcopy(self._request.get(key))
-                    for key in (
-                        "content", "thinking", "content_parts",
-                        "thinking_parts", "execution_steps", "tool_events",
-                        "model", "status", "subagents",
-                    )
-                    if key in self._request
-                }
+                request_key = (
+                    self._request_id,
+                    id(self._request),
+                    request_revision,
+                    request_text(self._request, "content"),
+                    request_text(self._request, "thinking"),
+                )
+                if (self._request_snapshot_key == request_key
+                        and self._request_snapshot is not None):
+                    request_snapshot = self._request_snapshot
+                else:
+                    steps = self._request.get("execution_steps")
+                    steps_revision = _steps_revision(steps)
+                    if (self._request_steps_revision == steps_revision
+                            and self._request_steps_snapshot is not None):
+                        steps_snapshot = self._request_steps_snapshot
+                    else:
+                        steps_snapshot = deepcopy(steps)
+                        self._request_steps_revision = steps_revision
+                        self._request_steps_snapshot = steps_snapshot
+                    events = self._request.get("tool_events")
+                    events_revision = tuple(
+                        _event_revision(event) for event in events or ()
+                        if isinstance(event, Mapping)
+                    ) if isinstance(events, list) else ()
+                    if (self._request_events_revision == events_revision
+                            and self._request_events_snapshot is not None):
+                        events_snapshot = self._request_events_snapshot
+                    else:
+                        events_snapshot = deepcopy(events)
+                        self._request_events_revision = events_revision
+                        self._request_events_snapshot = events_snapshot
+                    subagents = self._request.get("subagents")
+                    subagents_revision = _subagents_revision(subagents)
+                    if (self._request_subagents_revision == subagents_revision
+                            and self._request_subagents_snapshot is not None):
+                        subagents_snapshot = self._request_subagents_snapshot
+                    else:
+                        subagents_snapshot = deepcopy(subagents)
+                        self._request_subagents_revision = subagents_revision
+                        self._request_subagents_snapshot = subagents_snapshot
+                    request_snapshot = {
+                        "content": request_text(self._request, "content"),
+                        "thinking": request_text(self._request, "thinking"),
+                        "execution_steps": steps_snapshot,
+                        "tool_events": events_snapshot,
+                        "model": self._request.get("model"),
+                        "status": self._request.get("status"),
+                        "subagents": subagents_snapshot,
+                    }
+                    self._request_snapshot_key = request_key
+                    self._request_snapshot = request_snapshot
             if (self._message_snapshot_key == message_key
                     and self._message_snapshot is not None):
                 messages_snapshot = self._message_snapshot
@@ -1155,11 +1218,20 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
                 if item is not None:
                     item.setPos(x, y)
 
-    def _signature_for(self, messages, message_offset=0,
-                       conversation_digest=None):
+    def _request_revision(self):
         request = self._request if isinstance(self._request, Mapping) else None
+        return (
+            request_signature(self._request),
+            _subagents_revision(
+                request.get("subagents") if request is not None else None),
+        )
+
+    def _signature_for(self, messages, message_offset=0,
+                       conversation_digest=None, request_revision=None):
         digest = (_conversation_digest(messages)
                   if conversation_digest is None else conversation_digest)
+        if request_revision is None:
+            request_revision = self._request_revision()
         return (
             self._chat_id,
             str(self._chat.get("title") or ""),
@@ -1170,9 +1242,7 @@ class GraphView(GraphSearchMixin, GraphMotionMixin, QWidget):
             digest,
             _subagents_revision(self._chat.get("subagents")),
             self._request_id,
-            request_signature(self._request),
-            _subagents_revision(
-                request.get("subagents") if request is not None else None),
+            request_revision,
         )
 
     # -- visibility and layout ---------------------------------------------

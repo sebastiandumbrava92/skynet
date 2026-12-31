@@ -216,6 +216,59 @@ def test_graph_async_reuses_message_snapshot_for_live_request_updates(qtbot):
     assert view._message_snapshot is not snapshot
 
 
+def test_graph_async_reuses_steps_snapshot_while_content_streams(qtbot):
+    class _Job:
+        def cancel(self):
+            pass
+
+    class _AsyncHost(_FakeHost):
+        def __init__(self):
+            super().__init__()
+            self.jobs = []
+
+        def run_read(self, operation, ready, error=None):
+            self.jobs.append((operation, ready, error))
+            return _Job()
+
+    host = _AsyncHost()
+    view = GraphView(host)
+    qtbot.addWidget(view)
+    chat = _chat()
+    request = {
+        "content_parts": ["live "],
+        "thinking": "",
+        "execution_steps": [{"kind": "tools", "events": [{
+            "id": "e1", "name": "read_file", "kind": "read",
+            "state": "running", "arguments": {"path": "a.py"},
+        }]}],
+        "tool_events": [],
+        "model": "provider/model",
+        "status": "running",
+    }
+    view.set_chat(chat, request=request, request_id="r1")
+    view._build_async(force=True)
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+    steps_snapshot = view._request_steps_snapshot
+    assert steps_snapshot is not None
+
+    request["content_parts"].append("more")
+    view.update_chat(chat, request=request, request_id="r1")
+    view._build_async(force=True)
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+    assert view._request_steps_snapshot is steps_snapshot
+
+    request["execution_steps"][0]["events"][0]["state"] = "completed"
+    view.update_chat(chat, request=request, request_id="r1")
+    view._build_async(force=True)
+    operation, ready, _error = host.jobs[-1]
+    ready(operation())
+    assert view._request_steps_snapshot is not steps_snapshot
+    assert steps_snapshot[0]["events"][0]["state"] == "running"
+    assert view._request_steps_snapshot[0]["events"][0]["state"] == "completed"
+
+
 def test_collapsed_diff_stack_shows_only_newest_version(qtbot):
     window = _window(qtbot)
     window.graph._set_depth(2, animate=False)

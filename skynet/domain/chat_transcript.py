@@ -493,13 +493,12 @@ def _refresh_aggregate(row):
 
 
 def _new_aggregate(step, index):
-    row = {
+    return {
         'kind': 'aggregate',
         'key': f'aggregate:{index}',
         'first_index': index,
         'children': [step],
     }
-    return _refresh_aggregate(row)
 
 
 def _summarize_steps(steps, include_thinking):
@@ -509,7 +508,7 @@ def _summarize_steps(steps, include_thinking):
     def flush():
         nonlocal run
         if run is not None:
-            rows.append(run)
+            rows.append(_refresh_aggregate(run))
             run = None
 
     for index, step in enumerate(steps):
@@ -520,7 +519,6 @@ def _summarize_steps(steps, include_thinking):
                     run = _new_aggregate(step, index)
                 else:
                     run['children'].append(step)
-                    _refresh_aggregate(run)
             else:
                 flush()
                 rows.append(step)
@@ -529,7 +527,6 @@ def _summarize_steps(steps, include_thinking):
                 run = _new_aggregate(step, index)
             else:
                 run['children'].append(step)
-                _refresh_aggregate(run)
         else:
             flush()
             rows.append(step)

@@ -2,6 +2,7 @@
 
 import math
 import time
+import zlib
 from collections.abc import Mapping
 from contextlib import nullcontext
 
@@ -15,6 +16,7 @@ from skynet.chat.lifecycle import (
 from skynet.domain.chat_data import (
     final_message_text,
     model_context_limit,
+    transcript_display_policy,
     transcript_display_steps,
 )
 from skynet.domain.status import TOOL_ACTIVE_STATES
@@ -31,6 +33,63 @@ from skynet.settings import (
 # current token rate without hard window edges and chunk-arrival ripple.
 BRAIN_RATE_TAU = 0.75
 BRAIN_RATE_RETENTION = BRAIN_RATE_TAU * 3.5
+
+
+def _timeline_steps_digest(steps):
+    """Fingerprint execution steps so unchanged traces skip resummarizing."""
+    digest = zlib.crc32(b"")
+    if not isinstance(steps, list):
+        return digest
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        text = step.get("text")
+        text = text if isinstance(text, str) else ""
+        digest = zlib.crc32(repr((
+            step.get("kind"),
+            step.get("started"),
+            step.get("finished"),
+            len(text),
+            zlib.crc32(text.encode("utf-8", "replace")),
+            step.get("step_id"),
+            step.get("hidden"),
+        )).encode("utf-8", "replace"), digest)
+        events = step.get("events")
+        if not isinstance(events, list):
+            continue
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            output = event.get("output")
+            output = output if isinstance(output, str) else ""
+            metadata = event.get("metadata")
+            metadata = metadata if isinstance(metadata, dict) else {}
+            metadata_output = metadata.get("output")
+            metadata_output = (
+                metadata_output if isinstance(metadata_output, str) else "")
+            meta_rest = {
+                key: value for key, value in metadata.items()
+                if key != "output"
+            }
+            digest = zlib.crc32(repr((
+                event.get("id"),
+                event.get("call_id"),
+                event.get("name"),
+                event.get("kind"),
+                event.get("state"),
+                event.get("started"),
+                event.get("finished"),
+                event.get("target"),
+                event.get("error"),
+                len(output),
+                zlib.crc32(output.encode("utf-8", "replace")),
+                len(metadata_output),
+                zlib.crc32(metadata_output.encode("utf-8", "replace")),
+                zlib.crc32(repr(event.get("arguments")).encode(
+                    "utf-8", "replace")),
+                zlib.crc32(repr(meta_rest).encode("utf-8", "replace")),
+            )).encode("utf-8", "replace"), digest)
+    return digest
 
 
 class ChatStreamMixin:
@@ -475,31 +534,58 @@ class ChatStreamMixin:
                         "not total session context."))
             return (f"Observed output ~{estimate:,} tokens · {rate:.1f} tps",
                     None, False, tooltip, "")
-        # Check the length-based estimate cache before joining the growing
-        # stream buffers or copying the chat transcript.
+        # Estimate live context from a cached base transcript estimate plus
+        # the streamed delta. Rebuilding the whole prompt every few hundred
+        # milliseconds is expensive and would also force paged transcripts to
+        # materialize completely.
         observed_chars = (
             self._request_text_length(request)
             + self._request_text_length(request, "thinking"))
         now = time.monotonic()
-        cached = request.get("live_context_estimate")
-        cached_chars = request.get("live_context_estimate_chars", -1)
-        last_at = request.get("live_context_estimate_at", 0.0)
-        if (not isinstance(cached, int) or cached_chars < 0
-                or abs(observed_chars - cached_chars) >= 512
-                or now - last_at >= 0.25):
-            content_text = self._request_text(request)
-            thinking_text = self._request_text(request, "thinking")
-            estimate_chat = dict(chat)
-            estimate_chat["messages"] = list(chat.get("messages", [])) + [{
-                "role": "assistant",
-                "content": content_text + thinking_text,
-            }]
-            estimate = self.estimate_context(estimate_chat)
-            request["live_context_estimate"] = estimate
-            request["live_context_estimate_chars"] = observed_chars
-            request["live_context_estimate_at"] = now
-        else:
-            estimate = cached
+        base_key = (
+            id(chat),
+            len(chat.get("messages", ()) or ()),
+            chat.get("content_chars"),
+            chat.get("message_count"),
+            chat.get("updated"),
+        )
+        base = request.get("live_context_base_estimate")
+        if (request.get("live_context_base_key") != base_key
+                or not isinstance(base, int) or isinstance(base, bool)):
+            messages = chat.get("messages", ())
+            lazy = bool(
+                getattr(messages, "_lazy_messages", False)
+                and not getattr(messages, "loaded", False))
+            if lazy:
+                chars = chat.get("content_chars")
+                count = len(messages) if isinstance(messages, (list, tuple)) else 0
+                if isinstance(chars, int) and not isinstance(chars, bool) and chars >= 0:
+                    overhead_chat = dict(chat)
+                    overhead_chat["messages"] = []
+                    overhead = self.estimate_context(overhead_chat)
+                    if not isinstance(overhead, int) or isinstance(overhead, bool):
+                        overhead = 0
+                    base = overhead + math.ceil(chars / 4) + 4 * count
+                else:
+                    window = getattr(messages, "window", None)
+                    if callable(window):
+                        total = len(messages)
+                        recent = window(max(0, total - 32), total)
+                    else:
+                        recent = []
+                    recent_chat = dict(chat)
+                    recent_chat["messages"] = recent
+                    base = self.estimate_context(recent_chat)
+            else:
+                base = self.estimate_context(chat)
+            if not isinstance(base, int) or isinstance(base, bool):
+                base = 0
+            request["live_context_base_key"] = base_key
+            request["live_context_base_estimate"] = base
+        estimate = base + math.ceil((observed_chars + 35) / 4) + 4
+        request["live_context_estimate"] = estimate
+        request["live_context_estimate_chars"] = observed_chars
+        request["live_context_estimate_at"] = now
         limit = model_context_limit(profile, request.get("model", ""))
         rate = self._observed_stream_rate(request)
         tooltip = (
@@ -534,8 +620,26 @@ class ChatStreamMixin:
             "content": self._request_text(request),
             "execution_steps": request.get("execution_steps", []),
         })
-        return content, transcript_display_steps(
-            steps, self.settings, closed_at=request.get("text_visible_at"))
+        closed_at = request.get("text_visible_at")
+        policy = transcript_display_policy(self.settings)
+        cache_key = (
+            _timeline_steps_digest(steps),
+            closed_at,
+            tuple(sorted(policy.items())),
+        )
+        try:
+            cached = request.get("live_display_steps_cache")
+        except (AttributeError, TypeError):
+            cached = None
+        if cached is not None and cached[0] == cache_key:
+            return content, cached[1]
+        display = transcript_display_steps(
+            steps, self.settings, closed_at=closed_at)
+        try:
+            request["live_display_steps_cache"] = (cache_key, display)
+        except (TypeError, AttributeError):
+            pass
+        return content, display
 
     @staticmethod
     def _timeline_event_finished(events):

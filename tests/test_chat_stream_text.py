@@ -192,3 +192,62 @@ def test_plain_request_dict_uses_buffered_parts_and_length():
     assert request["content"] == ""
     assert "content_parts" not in request
     assert "content_length" not in request
+
+
+def test_live_context_estimate_avoids_materializing_paged_history():
+    from skynet.storage.paged_messages import PagedMessages
+
+    loaded = []
+    paged = PagedMessages(
+        "c1",
+        total=120,
+        load_recent=lambda count: [],
+        load_before=lambda before, count: [],
+        load_all=lambda: loaded.append(True) or [],
+    )
+    chat = {
+        "id": "c1",
+        "connection_id": "p1",
+        "model": "llama",
+        "messages": paged,
+        "content_chars": 12000,
+        "message_count": 120,
+    }
+    calls = []
+
+    class _ContextStream(ChatStreamMixin):
+        def __init__(self):
+            self.chats = [chat]
+            self.connections = [{
+                "id": "p1", "provider": "Ollama", "location": "local",
+                "context_length": 32768,
+            }]
+
+        def estimate_context(self, value):
+            calls.append(len(value.get("messages") or []))
+            return 12
+
+        @staticmethod
+        def _request_text_length(request, key="content"):
+            value = request.get(key)
+            return len(value) if isinstance(value, str) else 0
+
+    stream = _ContextStream()
+    request = {
+        "chat_id": "c1",
+        "connection_id": "p1",
+        "model": "llama",
+        "content": "hello",
+        "thinking": "",
+        "metrics": {},
+    }
+
+    first = stream._context_usage_values(request)
+    request["content"] += " world"
+    second = stream._context_usage_values(request)
+
+    assert first is not None and second is not None
+    assert loaded == []
+    assert calls == [0]
+    assert request["live_context_estimate_chars"] == len("hello world")
+    assert second[0] != first[0]
